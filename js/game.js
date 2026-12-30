@@ -5828,13 +5828,13 @@ drawAcidTop = function (dt) {
     ctx.fillStyle = 'rgba(8,4,24,0.82)'; ctx.beginPath(); ctx.roundRect(x, y, w, h, 12); ctx.fill();
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '13px ' + FONT;
     const rows = A.world === 1 ? [
-      ['MONEY STACKS ' + Math.min(A.rainCaught || 0, A.flyGoal || 18) + '/' + (A.flyGoal || 18), A.goalFlies],
+      ['CATCH STACKS ' + Math.min(A.moneyCaught || 0, 12) + '/12', !!A.moneyGoal],
+      ['MONEY STREAK x' + (A.moneyStreak || 0), (A.moneyStreak || 0) >= 4],
       ['SPELL W A R P', A.goalWarp],
-      ['GOLD LILIES ' + Math.min(A.lilySeq || 0, 4) + '/4', A.goalLilies],
     ] : [
-      ['BUBBLES ' + Math.min(A.rainCaught || 0, A.flyGoal || 18) + '/' + (A.flyGoal || 18), A.goalFlies],
+      ['BUBBLES IN ORDER ' + (A.bubbleSeq || 0) + '/' + ((A.bubbles && A.bubbles.length) || 6), !!A.bubbleGoal],
+      ['NEXT BUBBLE ' + ((A.bubbleSeq || 0) + 1), !!A.bubbleGoal],
       ['SPELL W A R P', A.goalWarp],
-      ['LILY MAZE ' + Math.min(A.lilySeq || 0, 4) + '/4', A.goalLilies],
     ];
     rows.forEach(([txt, done], i) => {
       ctx.fillStyle = done ? '#b9f26a' : '#f6e7bf';
@@ -6095,6 +6095,569 @@ drawDailyPanel = function (y, compact) {
   if (compact === 'tiny' && G.mode === 'scores' && !G.menuBoard && G.lastScore > 0) return;
   return kp4DailyPanelBase(y, compact);
 };
+
+// ====================================================================
+// KROCCO UPDATE 5: Daily Swamp Challenge + online daily board,
+// distinct warp-world rules and music, stronger day-to-night,
+// Holder Wizard Mode (player Krocco ball).
+// Daily reset uses America/Puerto_Rico, which is UTC-4 all year.
+// ====================================================================
+
+const KP5 = {
+  day: '',
+  challenge: null,
+  progress: 0,
+  done: false,
+  ballMouth: 0,
+  warpGoals: 0,
+  board: [],
+  boardOk: null,
+  boardOpen: false,
+  fetching: false,
+  badgeT: 0,
+  money: [],
+  moneyStreak: 0,
+  moneyCaught: 0,
+  bubbles: [],
+  bubbleSeq: 0,
+  wiz: false,
+  wizT: 0,
+  wizLadder: 0,
+  wizPic: null,
+  lastWorldMusic: -1,
+};
+
+function kp5Day(now) {
+  const t = (now || Date.now()) - 4 * 3600 * 1000; // Puerto Rico = UTC-4, no DST
+  const d = new Date(t);
+  return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0') + '-' + String(d.getUTCDate()).padStart(2, '0');
+}
+function kp5ResetIn() {
+  const t = Date.now() - 4 * 3600 * 1000;
+  const d = new Date(t);
+  const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) ;
+  const ms = next - t;
+  const h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000);
+  return h + 'H ' + String(m).padStart(2, '0') + 'M';
+}
+const KP5_CHALLENGES = [
+  { id: 'mouth5', text: 'HIT CROC MOUTH 5X IN ONE BALL', goal: 5 },
+  { id: 'logjam', text: 'FINISH LOG JAM', goal: 1 },
+  { id: 'warp3', text: 'COLLECT 3 WARP GOALS', goal: 3 },
+  { id: 'mouth3', text: 'HIT CROC MOUTH 3X IN ONE BALL', goal: 3 },
+];
+function kp5Pick(day) {
+  let h = 2166136261;
+  const s = 'swamp-' + day;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return KP5_CHALLENGES[(h >>> 0) % KP5_CHALLENGES.length];
+}
+function kp5Load() {
+  const day = kp5Day();
+  if (KP5.day === day && KP5.challenge) return;
+  KP5.day = day;
+  KP5.challenge = kp5Pick(day);
+  KP5.progress = 0;
+  KP5.done = false;
+  KP5.ballMouth = 0;
+  try {
+    const o = JSON.parse(localStorage.getItem('krocco_daily_swamp_v1') || 'null');
+    if (o && o.day === day) { KP5.progress = o.progress || 0; KP5.done = !!o.done; }
+  } catch (e) {}
+}
+function kp5Save() {
+  try { localStorage.setItem('krocco_daily_swamp_v1', JSON.stringify({ day: KP5.day, progress: KP5.progress, done: KP5.done })); } catch (e) {}
+}
+function kp5Complete() {
+  if (KP5.done) return;
+  KP5.done = true;
+  KP5.progress = KP5.challenge.goal;
+  KP5.badgeT = 3.4;
+  kp5Save();
+  callout('DAILY SWAMP CHALLENGE', KP5.challenge.text, GOLD, 2.6);
+  kp5Submit();
+}
+function kp5NoteMouth() {
+  kp5Load();
+  if (KP5.challenge.id !== 'mouth5' && KP5.challenge.id !== 'mouth3') return;
+  KP5.ballMouth++;
+  KP5.progress = Math.max(KP5.progress, KP5.ballMouth);
+  kp5Save();
+  if (KP5.ballMouth >= KP5.challenge.goal) kp5Complete();
+}
+function kp5NoteMode(id) {
+  kp5Load();
+  if (KP5.challenge.id === 'logjam' && id === 2) { KP5.progress = 1; kp5Complete(); }
+}
+function kp5NoteWarpGoals(A) {
+  kp5Load();
+  if (!A || KP5.challenge.id !== 'warp3') return;
+  const n = (A.goalFlies ? 1 : 0) + (A.goalWarp ? 1 : 0) + (A.goalLilies ? 1 : 0) + (A.moneyGoal ? 1 : 0) + (A.bubbleGoal ? 1 : 0);
+  KP5.warpGoals = Math.max(KP5.warpGoals, n);
+  KP5.progress = Math.max(KP5.progress, Math.min(3, n));
+  kp5Save();
+  if (KP5.progress >= 3) kp5Complete();
+}
+
+const KP5_DAILY_URL = 'https://mantledb.sh/v2/ogbe-krocco-pinball-7f3a/daily';
+function kp5CleanDaily(e) {
+  if (!e || typeof e !== 'object') return null;
+  const s = Math.floor(Number(e.s));
+  if (!isFinite(s) || s <= 0 || s > 1e12) return null;
+  const id = typeof e.id === 'string' && /^[a-z0-9-]{4,40}$/.test(e.id) ? e.id : '';
+  if (!id) return null;
+  const day = typeof e.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.day) ? e.day : '';
+  if (!day) return null;
+  return { id, day, n: cleanName(e.n, 15) || 'KROCCO', h: cleanHandle(e.h), s, t: Number(e.t) || Date.now(), img: cleanImg(e.img) };
+}
+function kp5MergeDaily(a, b) {
+  const m = new Map();
+  for (const e of [...(a || []), ...(b || [])]) {
+    const c = kp5CleanDaily(e); if (!c) continue;
+    const p = m.get(c.id); if (!p || c.s > p.s) m.set(c.id, c);
+  }
+  return [...m.values()].sort((x, y) => y.s - x.s).slice(0, 80);
+}
+function kp5FetchDaily() {
+  if (headless || KP5.fetching) return Promise.resolve();
+  KP5.fetching = true;
+  return fetch(KP5_DAILY_URL, { cache: 'no-store' }).then(r => r.status === 404 ? { entries: [] } : r.json()).then(j => {
+    KP5.board = kp5MergeDaily(j && j.entries, KP5.board);
+    KP5.boardOk = true; KP5.fetching = false;
+  }).catch(() => { KP5.boardOk = false; KP5.fetching = false; });
+}
+function kp5Submit() {
+  if (headless || !KP5.done) return;
+  kp5Load();
+  const h = storedHandle();
+  const img = KP4.cardPic || '';
+  const entry = { id: (cloudId() + '-' + KP5.day.replace(/-/g, '')).slice(0, 40), day: KP5.day, n: h ? h.toUpperCase().slice(0, 15) : 'KROCCO', h, s: Math.max(1, Math.floor(G.score || G.lastScore || 1)), t: Date.now(), img };
+  KP5.board = kp5MergeDaily(KP5.board, [entry]);
+  fetch(KP5_DAILY_URL, { cache: 'no-store' }).then(r => r.status === 404 ? { entries: [] } : r.json()).catch(() => ({ entries: [] })).then(j => {
+    const merged = kp5MergeDaily(j && j.entries, [entry]);
+    return fetch(KP5_DAILY_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, entries: merged }) });
+  }).then(() => kp5FetchDaily()).catch(() => { KP5.boardOk = false; });
+}
+
+const kp5DailyPanelBase = drawDailyPanel;
+drawDailyPanel = function (y, compact) {
+  if (compact === 'tiny' && G.mode === 'scores' && !G.menuBoard && G.lastScore > 0) return;
+  if (G.mode === 'title' || G.mode === 'attract' || compact === true) {
+    kp5Load();
+    const c = KP5.challenge;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = '15px ' + FONT; ctx.fillStyle = GOLD;
+    ctx.fillText('DAILY SWAMP CHALLENGE · ' + KP5.day, LW / 2, y);
+    ctx.font = '16px ' + FONT; ctx.fillStyle = KP5.done ? LIME : PAPER;
+    fitFont(ctx, (KP5.done ? 'DONE · ' : '') + c.text, 16, 500);
+    ctx.fillText((KP5.done ? 'DONE · ' : '') + c.text, LW / 2, y + 28);
+    ctx.font = '13px ' + FONT; ctx.fillStyle = '#d9f7c8';
+    ctx.fillText('PROGRESS ' + Math.min(KP5.progress, c.goal) + '/' + c.goal + '   ·   RESETS IN ' + kp5ResetIn() + '  (PUERTO RICO)', LW / 2, y + 52);
+    ctx.fillStyle = LIME; ctx.font = '13px ' + FONT;
+    ctx.fillText(KP5.done ? 'BADGE EARNED · TAP FOR DAILY BOARD' : 'TAP FOR TODAY\'S DAILY BOARD', LW / 2, y + 76);
+    ctx.restore();
+    return;
+  }
+  return kp5DailyPanelBase(y, compact);
+};
+
+function kp5DrawBoard() {
+  if (!KP5.boardOpen) return;
+  kp5Load();
+  ctx.save();
+  ctx.fillStyle = 'rgba(4,10,8,0.88)'; ctx.fillRect(0, 0, LW, LH);
+  kpWoodPanel(36, HUD + 80, LW - 72, 860, 18);
+  ctx.textAlign = 'center';
+  ctx.font = '28px ' + FONT; ctx.fillStyle = '#ffe08a';
+  ctx.fillText('DAILY SWAMP BOARD', LW / 2, HUD + 140);
+  ctx.font = '15px ' + FONT; ctx.fillStyle = PAPER;
+  fitFont(ctx, KP5.challenge.text, 15, 500);
+  ctx.fillText(KP5.challenge.text, LW / 2, HUD + 172);
+  ctx.fillStyle = '#d9f7c8'; ctx.font = '13px ' + FONT;
+  ctx.fillText(KP5.day + ' · RESETS IN ' + kp5ResetIn() + ' · PUERTO RICO DAY', LW / 2, HUD + 198);
+  const rows = KP5.board.filter(e => e.day === KP5.day).sort((a, b) => b.s - a.s).slice(0, 10);
+  if (KP5.boardOk === null || (KP5.fetching && !rows.length)) {
+    ctx.fillStyle = '#ffe08a'; ctx.font = '20px ' + FONT; ctx.fillText('LOADING DAILY BOARD…', LW / 2, HUD + 420);
+  } else if (KP5.boardOk === false && !rows.length) {
+    ctx.fillStyle = '#ffb36b'; ctx.font = '20px ' + FONT; ctx.fillText('DAILY BOARD UNREACHABLE', LW / 2, HUD + 420);
+  } else if (!rows.length) {
+    ctx.fillStyle = '#d9f7c8'; ctx.font = '18px ' + FONT; ctx.fillText('NO DAILY SCORES YET. BE THE FIRST.', LW / 2, HUD + 420);
+  }
+  rows.forEach((e, i) => {
+    const y = HUD + 250 + i * 54;
+    ctx.textAlign = 'left'; ctx.font = '24px ' + FONT; ctx.fillStyle = i === 0 ? GOLD : PAPER;
+    ctx.fillText((i + 1) + '.', 70, y);
+    const th = thumbImage(e.img);
+    if (th) { ctx.save(); ctx.beginPath(); ctx.arc(139, y - 8, 18, 0, 6.2832); ctx.clip(); ctx.drawImage(th, 121, y - 26, 36, 36); ctx.restore(); }
+    const label = e.h ? e.h.toUpperCase() : e.n;
+    ctx.fillText(label, 172, y);
+    if (e.h) { ctx.font = '13px ' + FONT; ctx.fillStyle = LIME; ctx.fillText('@' + e.h, 172, y + 16); }
+    ctx.textAlign = 'right'; ctx.font = '24px ' + FONT; ctx.fillStyle = '#fff'; ctx.fillText(fmt(e.s), LW - 70, y);
+  });
+  ctx.textAlign = 'center'; ctx.font = '16px ' + FONT; ctx.fillStyle = LIME;
+  ctx.fillText('TAP TO CLOSE', LW / 2, HUD + 900);
+  ctx.restore();
+}
+
+function kp5MenuTap(x, y) {
+  if (KP5.boardOpen) { KP5.boardOpen = false; return true; }
+  if ((G.mode === 'title' || G.mode === 'attract') && y > HUD + 850 && y < HUD + 1000 && x > 30 && x < LW - 30) {
+    KP5.boardOpen = true; KP5.boardOk = KP5.board.length ? KP5.boardOk : null; kp5FetchDaily(); return true;
+  }
+  return false;
+}
+canvas.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    const [x, y] = toLogical(t);
+    if (kp5MenuTap(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }
+}, { passive: false, capture: true });
+canvas.addEventListener('mousedown', e => {
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) / VS, y = (e.clientY - r.top) / VS;
+  if (kp5MenuTap(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+
+const kp5Saucer = saucerHit;
+saucerHit = function (b) {
+  const r = kp5Saucer(b);
+  kp5NoteMouth();
+  return r;
+};
+const kp5ModeProgress = modeProgress;
+modeProgress = function (n, x, y) {
+  const md = G.md;
+  const before = md ? md.prog : 0;
+  const r = kp5ModeProgress(n, x, y);
+  if (md && md.id === 2 && before < md.goal && G.done[2]) kp5NoteMode(2);
+  return r;
+};
+const kp5StartBall = startBall;
+startBall = function () {
+  KP5.ballMouth = 0;
+  return kp5StartBall();
+};
+
+// ---- D upgrades: world rules ----
+function kp5InitWorld(A) {
+  if (!A || A.kp5) return;
+  A.kp5 = true;
+  if (A.world === 1) {
+    A.money = [];
+    A.moneyStreak = 0;
+    A.moneyCaught = 0;
+    A.moneyGoal = false;
+    for (let i = 0; i < 8; i++) A.money.push({ x: rand(60, 500), y: rand(-200, 200), vy: rand(90, 160), kind: i % 2, got: false });
+  }
+  if (A.world === 2) {
+    A.bubbles = [];
+    A.bubbleSeq = 0;
+    A.bubbleGoal = false;
+    const spots = [[140, 280], [300, 240], [430, 320], [180, 470], [360, 500], [250, 680]];
+    spots.forEach((p, i) => A.bubbles.push({ x: p[0], y: p[1], n: i + 1, got: false, ph: i }));
+  }
+}
+function kp5WorldUpdate(dt) {
+  const A = G.acid; if (!A) return;
+  kp5InitWorld(A);
+  if (A.world === 1) {
+    for (const m of A.money) {
+      if (m.got) { m.resp = (m.resp || 0) - dt; if (m.resp <= 0) { m.got = false; m.y = -20; m.x = rand(60, 500); } continue; }
+      m.y += m.vy * dt;
+      if (m.y > 1040) { m.y = -30; m.x = rand(60, 500); A.moneyStreak = 0; }
+      for (const b of G.balls) {
+        if (b.state !== 'play' && b.state !== 'acidhold') continue;
+        if (Math.hypot(b.x - m.x, b.y - m.y) < 28) {
+          m.got = true; m.resp = 0.8;
+          A.moneyCaught++; A.moneyStreak++;
+          const v = addScore(40000 * Math.min(8, A.moneyStreak));
+          pop(m.x, m.y, 'STACK x' + A.moneyStreak + ' +' + fmt(v), GOLD);
+          if (A.moneyCaught >= 12 && !A.moneyGoal) { A.moneyGoal = true; kpGoalDone('MONEY STACKS CAUGHT'); }
+        }
+      }
+      for (const f of T.flippers) {
+        if (!f) continue;
+        const fx = f.px + Math.cos(f.a) * f.len * 0.6, fy = f.py + Math.sin(f.a) * f.len * 0.6;
+        if (!m.got && Math.hypot(fx - m.x, fy - m.y) < 36) {
+          m.got = true; m.resp = 0.8;
+          A.moneyCaught++; A.moneyStreak++;
+          addScore(40000 * Math.min(8, A.moneyStreak));
+          if (A.moneyCaught >= 12 && !A.moneyGoal) { A.moneyGoal = true; kpGoalDone('MONEY STACKS CAUGHT'); }
+        }
+      }
+    }
+  }
+  if (A.world === 2) {
+    for (const b of G.balls) {
+      if (b.state !== 'play') continue;
+      // buoyancy: float upward a little and damp speed
+      b.vy -= 1250 * dt;
+      b.vx *= Math.pow(0.55, dt);
+      b.vy *= Math.pow(0.72, dt);
+    }
+    for (const bub of A.bubbles) {
+      if (bub.got) continue;
+      for (const b of G.balls) {
+        if (b.state !== 'play') continue;
+        if (Math.hypot(b.x - bub.x, b.y - bub.y) < 26) {
+          if (bub.n === A.bubbleSeq + 1) {
+            bub.got = true; A.bubbleSeq++;
+            addScore(120000 * A.bubbleSeq, bub.x, bub.y, 'BUBBLE ' + bub.n);
+            if (A.bubbleSeq >= A.bubbles.length) { A.bubbleGoal = true; kpGoalDone('LILY MAZE CLEARED'); }
+          } else {
+            pop(bub.x, bub.y, 'NEXT BUBBLE ' + (A.bubbleSeq + 1), '#9fffe8');
+          }
+        }
+      }
+    }
+  }
+  kp5NoteWarpGoals(A);
+}
+
+function kp5DrawWorldBits() {
+  const A = G.acid; if (!A) return;
+  ctx.save();
+  if (A.world === 1 && A.money) {
+    for (const m of A.money) {
+      if (m.got) continue;
+      const y = m.y + HUD;
+      if (m.kind) {
+        ctx.fillStyle = '#ffd45a'; ctx.beginPath(); ctx.ellipse(m.x, y, 12, 15, 0.2, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = '#7a4e0c'; ctx.font = '12px ' + FONT; ctx.textAlign = 'center'; ctx.fillText('$', m.x, y + 4);
+      } else {
+        for (let k = 0; k < 3; k++) { ctx.fillStyle = k % 2 ? '#3f8f46' : '#2f7438'; ctx.fillRect(m.x - 16, y - 10 + k * 7, 32, 6); }
+      }
+    }
+    ctx.textAlign = 'left'; ctx.font = '14px ' + FONT; ctx.fillStyle = '#ffe08a';
+    ctx.fillText('MONEY STREAK x' + (A.moneyStreak || 0) + '  ·  ' + (A.moneyCaught || 0) + '/12', 16, HUD + 210);
+  }
+  if (A.world === 2 && A.bubbles) {
+    for (const bub of A.bubbles) {
+      const y = bub.y + HUD;
+      const next = !bub.got && bub.n === (A.bubbleSeq || 0) + 1;
+      ctx.beginPath(); ctx.arc(bub.x, y, next ? 18 : 14, 0, 6.2832);
+      ctx.fillStyle = bub.got ? 'rgba(180,255,220,0.15)' : next ? 'rgba(190,245,255,0.55)' : 'rgba(160,220,240,0.28)';
+      ctx.fill();
+      ctx.strokeStyle = next ? '#fff' : '#b8f0ff'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#083040'; ctx.font = '14px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(bub.n), bub.x, y + 1);
+    }
+  }
+  ctx.restore();
+}
+
+// distinct music layers per world
+const KP5_MUSIC = { nodes: null };
+function kp5EnsureWorldMusic() {
+  if (KP5_MUSIC.nodes || headless || !KP4.layerCtx) return;
+  const c = KP4.layerCtx;
+  if (c.state !== 'running') return;
+  try {
+    const mk = (freq, type, gain) => {
+      const o = c.createOscillator(); o.type = type; o.frequency.value = freq;
+      const g = c.createGain(); g.gain.value = 0;
+      o.connect(g); g.connect(c.destination); o.start();
+      return { o, g };
+    };
+    KP5_MUSIC.nodes = {
+      gold: mk(196, 'triangle', 0),
+      gold2: mk(247, 'sine', 0),
+      water: mk(110, 'sine', 0),
+      water2: mk(164.8, 'triangle', 0),
+      vortex: mk(146.8, 'sawtooth', 0),
+    };
+  } catch (e) {}
+}
+function kp5WorldMusic() {
+  kp5EnsureWorldMusic();
+  const n = KP5_MUSIC.nodes; if (!n) return;
+  const c = KP4.layerCtx;
+  const w = G.acid ? (G.acid.world || 0) : -1;
+  const set = (node, v) => { try { node.g.gain.setTargetAtTime(v, c.currentTime, 0.3); } catch (e) {} };
+  set(n.vortex, w === 0 ? 0.035 : 0);
+  set(n.gold, w === 1 ? 0.05 : 0);
+  set(n.gold2, w === 1 ? 0.03 : 0);
+  set(n.water, w === 2 ? 0.045 : 0);
+  set(n.water2, w === 2 ? 0.025 : 0);
+  if (w === 1) { try { n.gold.o.frequency.setTargetAtTime(196 * (1 + 0.02 * Math.sin(G.time * 6)), c.currentTime, 0.1); } catch (e) {} }
+  if (w === 2) { try { n.water.o.frequency.setTargetAtTime(98, c.currentTime, 0.4); } catch (e) {} }
+}
+
+// stronger night
+kp4NightAmount = function () {
+  const byBall = clamp((G.ballNum - 1) / Math.max(1, G.ballsPerGame - 1), 0, 1);
+  const byScore = clamp(G.score / 3500000, 0, 1);
+  return clamp(byBall * 0.4 + byScore * 0.85, 0, 1);
+};
+const kp5NightBase = kp4DrawNight;
+kp4DrawNight = function () {
+  if (G.acid || (G.mode !== 'play' && G.mode !== 'paused' && G.mode !== 'bonus')) return;
+  const n = kp4NightAmount();
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip();
+  // stronger grade
+  ctx.globalCompositeOperation = 'multiply';
+  const r = Math.round(255 - n * 150), g = Math.round(220 - n * 120), b = Math.round(180 - n * 40);
+  ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + (0.22 + n * 0.42) + ')';
+  ctx.fillRect(0, HUD, LW, TH);
+  ctx.globalCompositeOperation = 'source-over';
+  if (n < 0.55) {
+    ctx.fillStyle = 'rgba(255,120,40,' + (0.16 * (1 - n)) + ')';
+    ctx.fillRect(0, HUD, LW, TH);
+  } else {
+    ctx.fillStyle = 'rgba(10,18,48,' + (0.18 + (n - 0.55) * 0.35) + ')';
+    ctx.fillRect(0, HUD, LW, TH);
+  }
+  // moon rises from below the top edge
+  const rise = clamp((n - 0.15) / 0.75, 0, 1);
+  const mx = 455, my = HUD + 250 - rise * 150;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  glowAt('#e7f0ff', mx, my, 70 + rise * 50, 0.25 + rise * 0.45);
+  ctx.restore();
+  ctx.fillStyle = 'rgba(236,242,255,' + (0.55 + rise * 0.4) + ')';
+  ctx.beginPath(); ctx.arc(mx, my, 26 + rise * 8, 0, 6.2832); ctx.fill();
+  ctx.fillStyle = 'rgba(12,22,40,0.55)';
+  ctx.beginPath(); ctx.arc(mx + 12, my - 6, 22 + rise * 6, 0, 6.2832); ctx.fill();
+  const flies = KP4.lowPower ? Math.round(3 + n * 4) : Math.round(6 + n * 22);
+  while (KP4_FLIES.length < flies) KP4_FLIES.push({ x: rand(40, 560), y: rand(80, 1000), p: rand(0, 6.28), s: rand(0.4, 1.1) });
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < flies; i++) {
+    const f = KP4_FLIES[i];
+    const x = f.x + Math.sin(G.time * f.s + f.p) * 18;
+    const y = f.y + Math.cos(G.time * f.s * 0.7 + f.p) * 12;
+    glowAt('#ffe680', x, y + HUD, 10, 0.35 + n * 0.55);
+  }
+  ctx.restore();
+};
+
+// ---- H. holder wizard ----
+function kp5PlayerArt() {
+  const pic = KP4.cardPic;
+  if (pic) { const im = thumbImage(pic); if (im) return im; }
+  const crew = CREW.sel >= 0 ? CREW.sel : 0;
+  return IMG['face' + crew] || IMG['cut' + crew] || IMG.ogbe;
+}
+function kp5StartHolderWizard() {
+  if (!G.wizard) startWizard();
+  KP5.wiz = true;
+  KP5.wizT = 45;
+  KP5.wizLadder = 0;
+  G.wizT = Math.max(G.wizT || 0, 45);
+  callout('KROCCO WIZARD', 'YOUR KROCCO IS THE BALL', GOLD, 2.8);
+  kp4Say('wizard');
+}
+const kp5WizardBase = startWizard;
+startWizard = function () {
+  const r = kp5WizardBase();
+  KP5.wiz = true;
+  KP5.wizT = 45;
+  KP5.wizLadder = 0;
+  return r;
+};
+function kp5WizardUpdate(dt) {
+  if (!KP5.wiz) return;
+  if (!G.wizard && G.mode === 'play') { KP5.wiz = false; return; }
+  KP5.wizT -= dt;
+  if (KP5.wizT <= 0) {
+    const v = addScore(2000000 + KP5.wizLadder * 500000);
+    callout('WIZARD FINISH', 'LADDER ' + KP5.wizLadder + ' · +' + fmt(v), GOLD, 2.4);
+    KP5.wiz = false;
+  }
+}
+const kp5DrawBallBase = drawBall;
+drawBall = function (b) {
+  if (!KP5.wiz || G.acid) return kp5DrawBallBase(b);
+  const x = b.x, y = b.y + HUD, r = Math.max(32, b.r * 2.9);
+  const art = kp5PlayerArt();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  glowAt('#ffe08a', x, y, 34, 0.55);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(G.time * 3.2);
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.2832); ctx.clip();
+  if (art) ctx.drawImage(art, -r, -r, r * 2, r * 2);
+  else { ctx.fillStyle = '#6fbf62'; ctx.fill(); }
+  ctx.restore();
+  ctx.save(); ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.stroke(); ctx.restore();
+};
+function kp5WizardLights() {
+  if (!KP5.wiz || G.acid) return;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip();
+  ctx.globalCompositeOperation = 'lighter';
+  const hue = (G.time * 80) % 360;
+  ctx.fillStyle = 'hsla(' + hue + ',90%,55%,0.08)';
+  ctx.fillRect(0, HUD, LW, TH);
+  for (let i = 0; i < 5; i++) {
+    const a = G.time * 1.4 + i * 1.2;
+    glowAt('hsl(' + ((hue + i * 50) % 360) + ',100%,60%)', 300 + Math.cos(a) * 180, HUD + 520 + Math.sin(a) * 260, 80, 0.18);
+  }
+  ctx.restore();
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.font = '16px ' + FONT; ctx.fillStyle = '#ffe08a';
+  ctx.fillText('KROCCO WIZARD  ' + Math.ceil(Math.max(0, KP5.wizT)) + 'S   LADDER ' + KP5.wizLadder, LW / 2, HUD + 78);
+  ctx.restore();
+}
+const kp5Shot = shotMade;
+shotMade = function (shot, b) {
+  const r = kp5Shot(shot, b);
+  if (KP5.wiz && G.wizard) {
+    KP5.wizLadder++;
+    const v = addScore(500000 * KP5.wizLadder);
+    pop(b ? b.x : 280, b ? b.y : 500, 'LADDER ' + KP5.wizLadder + ' +' + fmt(v), GOLD);
+  }
+  return r;
+};
+
+// score card daily status
+const kp5CardBase = renderScoreCard;
+renderScoreCard = function () {
+  const c = kp5CardBase();
+  kp5Load();
+  const x = c.getContext('2d');
+  x.fillStyle = '#0a1c18'; x.fillRect(430, 470, 700, 36);
+  x.fillStyle = '#9fc7a8'; x.font = '22px ' + FONT; x.textAlign = 'left';
+  x.fillText('DAILY CHALLENGE', 450, 496);
+  x.fillStyle = '#ffe08a'; x.font = '24px ' + FONT; x.textAlign = 'right';
+  const status = KP5.done ? 'COMPLETE' : (Math.min(KP5.progress, KP5.challenge.goal) + '/' + KP5.challenge.goal);
+  x.fillText(status, 1120, 496);
+  return c;
+};
+
+const kp5RenderBase = render;
+render = function (dt) {
+  kp5WorldUpdate(dt);
+  kp5WizardUpdate(dt);
+  kp5RenderBase(dt);
+  kp5DrawWorldBits();
+  kp5WizardLights();
+  if (KP5.badgeT > 0) {
+    KP5.badgeT -= dt;
+    ctx.save(); ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(20,12,4,0.78)'; ctx.fillRect(80, HUD + 200, LW - 160, 70);
+    ctx.font = '22px ' + FONT; ctx.fillStyle = GOLD;
+    ctx.fillText('DAILY BADGE', LW / 2, HUD + 230);
+    ctx.font = '14px ' + FONT; ctx.fillStyle = PAPER;
+    ctx.fillText(KP5.challenge ? KP5.challenge.text : '', LW / 2, HUD + 254);
+    ctx.restore();
+  }
+  kp5DrawBoard();
+  kp5WorldMusic();
+};
+
+if (window.KP) {
+  window.KP.kp5 = KP5;
+  window.KP.startHolderWizard = kp5StartHolderWizard;
+  window.KP.kp5Complete = kp5Complete;
+  window.KP.kp5Submit = kp5Submit;
+  window.KP.kp5Day = kp5Day;
+  window.KP.kp5FetchDaily = kp5FetchDaily;
+}
+kp5Load();
+kp5FetchDaily();
 
 // boot (after all feature blocks are initialised)
 buildTable(); buildAcid(); installMiniFlipper(); reshapeKrocco();
