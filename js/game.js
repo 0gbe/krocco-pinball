@@ -5400,6 +5400,702 @@ drawAcidTop = function (dt) {
 const kpStartGame3b = startGame;
 startGame = function () { KP_WARP.coolUntil = 0; KP_WARP.floor = 0; return kpStartGame3b(); };
 
+// ====================================================================
+// KROCCO UPDATE 4: reactive mouth, day-to-night table, three warp worlds,
+// flipper feel, voice callouts, shareable score card.
+// Daily Swamp Challenge and Holder Wizard Mode are intentionally not added.
+// ====================================================================
+
+const KP4 = {
+  lowPower: false,
+  voiceOn: true,
+  worlds: [],
+  lastWorld: -1,
+  world: 0,
+  grinUntil: 0,
+  sleepyUntil: 0,
+  idleT: 0,
+  blink: 0,
+  yawn: 0,
+  lastBallX: 280,
+  lastBallY: 600,
+  flipPress: [0, 0],
+  flipWas: [false, false],
+  catchUntil: [0, 0],
+  voiceBusyUntil: 0,
+  voiceBuf: {},
+  voiceCtx: null,
+  voiceSrc: null,
+  layerCtx: null,
+  layers: null,
+  fpsSlow: 0,
+  cardPic: '',
+};
+
+(function kp4DetectPower() {
+  try {
+    const cores = navigator.hardwareConcurrency || 8;
+    const mem = navigator.deviceMemory || 8;
+    const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    KP4.lowPower = cores <= 4 || mem <= 2 || !!reduce;
+  } catch (e) { KP4.lowPower = false; }
+  try { KP4.voiceOn = localStorage.getItem('krocco_pinball_voice_v1') !== '0'; } catch (e) {}
+  try { KP4.cardPic = localStorage.getItem('krocco_pinball_pic_v1') || ''; } catch (e) {}
+})();
+
+function kp4Haptic(ms) {
+  try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {}
+}
+
+// ---- F. voice callouts -------------------------------------------------
+function kp4VoiceCtx() {
+  if (KP4.voiceCtx) return KP4.voiceCtx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  KP4.voiceCtx = new AC();
+  return KP4.voiceCtx;
+}
+function kp4UnlockVoice() {
+  const c = kp4VoiceCtx();
+  if (c && c.state !== 'running') { try { c.resume(); } catch (e) {} }
+  if (KP4.layerCtx && KP4.layerCtx.state !== 'running') { try { KP4.layerCtx.resume(); } catch (e) {} }
+  kp4DecodeVoices();
+  kp4StartLayers();
+}
+['touchstart', 'touchend', 'pointerdown', 'mousedown', 'keydown'].forEach(t => window.addEventListener(t, kp4UnlockVoice, { passive: true, capture: true }));
+
+function kp4DecodeVoices() {
+  const c = KP4.voiceCtx, bank = window.KP_VOICE;
+  if (!c || !bank || KP4.decoding) return;
+  KP4.decoding = true;
+  Object.keys(bank).forEach(k => {
+    if (KP4.voiceBuf[k]) return;
+    fetch(bank[k]).then(r => r.arrayBuffer()).then(ab => c.decodeAudioData(ab)).then(buf => { KP4.voiceBuf[k] = buf; }).catch(() => {});
+  });
+}
+function kp4Say(key) {
+  if (!KP4.voiceOn || headless) return;
+  const now = performance.now();
+  if (now < KP4.voiceBusyUntil) return;
+  const c = kp4VoiceCtx();
+  const buf = KP4.voiceBuf[key];
+  if (!c || !buf) return;
+  if (c.state !== 'running') { try { c.resume(); } catch (e) {} }
+  try {
+    if (KP4.voiceSrc) { try { KP4.voiceSrc.stop(); } catch (e) {} }
+    const src = c.createBufferSource(); src.buffer = buf;
+    const g = c.createGain(); g.gain.value = 0.9;
+    src.connect(g); g.connect(c.destination);
+    src.start();
+    KP4.voiceSrc = src;
+    KP4.voiceBusyUntil = now + buf.duration * 1000 + 180;
+  } catch (e) {}
+}
+const kp4CalloutBase = callout;
+callout = function (title, sub, color, dur) {
+  kp4CalloutBase(title, sub, color, dur);
+  const t = String(title || '').toUpperCase();
+  if (t.indexOf('BALL SAVED') >= 0) kp4Say('saved');
+  else if (t.indexOf('FULL MOON') >= 0) kp4Say('moon');
+  else if (t.indexOf('WIZARD') >= 0 || t.indexOf('CROWN OF THE LAGOON') >= 0) kp4Say('wizard');
+  else if (t.indexOf('JACKPOT') >= 0) { kp4Say('jackpot'); KP4.grinUntil = G.time + 1.6; kp4Haptic(18); }
+  else if (t.indexOf('WARP') >= 0 || t.indexOf('KROCCOVERSE') >= 0) kp4Say('warp');
+  else if (t.indexOf('KING') >= 0 || t.indexOf('#1 HIGH SCORE') >= 0) kp4Say('king');
+};
+const kp4SaucerBase = saucerHit;
+saucerHit = function (b) {
+  KP4.grinUntil = G.time + 1.3;
+  kp4Say('chomp');
+  kp4Haptic(12);
+  return kp4SaucerBase(b);
+};
+const kp4DrainBase = drainBall;
+drainBall = function (b) {
+  const saved = G.ballSave > 0;
+  const r = kp4DrainBase(b);
+  if (!saved) KP4.sleepyUntil = G.time + 2.4;
+  return r;
+};
+
+// voice toggle, drawn near the sound tag
+const KP4_VOICE_BTN = { x: 446, y: 124, w: 62, h: 38 };
+function kp4DrawVoiceToggle() {
+  if (G.mode === 'loading') return;
+  ctx.save();
+  ctx.font = '11px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = KP4.voiceOn ? 'rgba(185,242,106,0.9)' : 'rgba(120,130,110,0.8)';
+  ctx.fillText(KP4.voiceOn ? 'VOICE' : 'VOICE OFF', 78, 152);
+  ctx.restore();
+}
+
+// ---- B. reactive mouth -------------------------------------------------
+const kp4MouthBase = kpDrawMouth;
+kpDrawMouth = function (t) {
+  kp4MouthBase(t);
+  const closed = IMG.mouthClosed;
+  if (!closed) return;
+  const x = SAUCER.x, y = SAUCER.y + HUD;
+  const w = 128, h = w * closed.height / closed.width;
+  // eyes in sprite pixels (240x168), estimated from the collection crop
+  const eyes = [[78, 80], [126, 74]];
+  let bx = KP4.lastBallX, by = KP4.lastBallY;
+  const ball = G.balls.find(b => b.state === 'play' || b.state === 'held');
+  if (ball) { bx = ball.x; by = ball.y; KP4.lastBallX = bx; KP4.lastBallY = by; }
+  const sleepy = G.time < KP4.sleepyUntil;
+  const grin = G.time < KP4.grinUntil || G.balls.some(b => b.state === 'held');
+  const idle = KP4.idleT > 3.2;
+  ctx.save();
+  ctx.translate(x + 4, y - 2);
+  ctx.rotate(-0.35);
+  for (const [ex, ey] of eyes) {
+    const lx = (ex / 240 - 0.5) * w, ly = (ey / 168 - 0.5) * h;
+    // pupil follows the ball, in mouth-local space
+    const dx = bx - x, dy = by - (y - HUD);
+    const ang = Math.atan2(dy, dx) + 0.35;
+    const look = sleepy ? 0 : Math.min(3.2, Math.hypot(dx, dy) / 80);
+    const px = lx + Math.cos(ang) * look, py = ly + Math.sin(ang) * look * 0.7;
+    if (!sleepy && KP4.blink < 0.55) {
+      ctx.fillStyle = '#1a120c';
+      ctx.beginPath(); ctx.ellipse(px, py, 2.4, 3.1, 0, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.beginPath(); ctx.arc(px - 0.8, py - 1.1, 0.8, 0, 6.2832); ctx.fill();
+    }
+    const lid = sleepy ? 0.82 : (KP4.blink > 0 ? KP4.blink : (idle && KP4.yawn > 0.4 ? 0.45 : 0));
+    if (lid > 0.05) {
+      ctx.fillStyle = 'rgba(92, 140, 62, 0.92)';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly - 1, 11, 7.5, -0.15, Math.PI, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(70, 112, 48, 0.95)';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly - 4 + lid * 7, 11.5, 2.2 + lid * 5.2, -0.12, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  if (grin) {
+    ctx.strokeStyle = 'rgba(255, 236, 180, 0.85)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-8, 18); ctx.quadraticCurveTo(22, 28, 48, 16);
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+function kp4MouthMood(dt) {
+  const moving = T.flippers.some(f => f.held) || G.balls.some(b => b.state === 'play' && Math.hypot(b.vx, b.vy) > 80);
+  if (moving || G.acid) KP4.idleT = 0; else KP4.idleT += dt;
+  KP4.blink = Math.max(0, KP4.blink - dt * 3.2);
+  if (KP4.idleT > 3.2 && Math.random() < dt * 0.7) KP4.blink = 1;
+  KP4.yawn = KP4.idleT > 4.5 ? Math.min(1, KP4.yawn + dt) : Math.max(0, KP4.yawn - dt * 2);
+}
+
+// ---- C. day to night ---------------------------------------------------
+function kp4NightAmount() {
+  const byBall = clamp((G.ballNum - 1) / Math.max(1, G.ballsPerGame - 1), 0, 1);
+  const byScore = clamp(G.score / 6000000, 0, 1);
+  return clamp(byBall * 0.45 + byScore * 0.7, 0, 1);
+}
+const KP4_FLIES = [];
+function kp4DrawNight() {
+  if (G.acid || (G.mode !== 'play' && G.mode !== 'paused' && G.mode !== 'bonus')) return;
+  const n = kp4NightAmount();
+  if (n < 0.02) return;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip();
+  // sunset -> dusk -> moon color grade
+  const sunset = Math.max(0, 1 - Math.abs(n - 0.28) / 0.28);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = 'rgba(' + Math.round(255 - n * 90) + ',' + Math.round(210 - n * 70) + ',' + Math.round(170 - n * 40) + ',' + (0.18 + n * 0.28) + ')';
+  ctx.fillRect(0, HUD, LW, TH);
+  ctx.globalCompositeOperation = 'source-over';
+  if (sunset > 0) {
+    const g = ctx.createLinearGradient(0, HUD, 0, HUD + TH);
+    g.addColorStop(0, 'rgba(255,140,60,' + (0.16 * sunset) + ')');
+    g.addColorStop(1, 'rgba(80,30,40,' + (0.08 * sunset) + ')');
+    ctx.fillStyle = g; ctx.fillRect(0, HUD, LW, TH);
+  }
+  if (n > 0.45) {
+    const moon = (n - 0.45) / 0.55;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    glowAt('#dce8ff', 470, HUD + 150, 90 + moon * 40, 0.18 + moon * 0.28);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(226,236,255,' + (0.55 * moon) + ')';
+    ctx.beginPath(); ctx.arc(486, HUD + 128, 22, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = 'rgba(8,16,28,' + (0.35 * moon) + ')';
+    ctx.beginPath(); ctx.arc(496, HUD + 122, 18, 0, 6.2832); ctx.fill();
+  }
+  if (!KP4.lowPower) {
+    const fogN = n > 0.35 ? 3 : 1;
+    for (let i = 0; i < fogN; i++) {
+      const fx = 80 + ((G.time * (8 + i * 3) + i * 180) % 520);
+      const fy = HUD + 280 + i * 220;
+      ctx.fillStyle = 'rgba(190,210,200,' + (0.035 + n * 0.05) + ')';
+      ctx.beginPath(); ctx.ellipse(fx, fy, 150, 36, 0, 0, 6.2832); ctx.fill();
+    }
+    const flies = Math.round(4 + n * 10);
+    while (KP4_FLIES.length < flies) KP4_FLIES.push({ x: rand(40, 560), y: rand(80, 1000), p: rand(0, 6.28), s: rand(0.4, 1.1) });
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < flies; i++) {
+      const f = KP4_FLIES[i];
+      const x = f.x + Math.sin(G.time * f.s + f.p) * 18;
+      const y = f.y + Math.cos(G.time * f.s * 0.7 + f.p) * 12;
+      glowAt('#ffe680', x, y + HUD, 8, 0.25 + n * 0.45);
+    }
+  }
+  ctx.restore();
+}
+
+// music layers: extra percussion and bass, faded in with night intensity
+function kp4StartLayers() {
+  if (KP4.layers || headless) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  try {
+    const c = KP4.layerCtx || new AC();
+    KP4.layerCtx = c;
+    if (c.state !== 'running') return;
+    const sr = c.sampleRate, bpm = 86, beat = 60 / bpm, bars = 8, len = Math.round(bars * 4 * beat * sr);
+    function make(kind) {
+      const buf = c.createBuffer(1, len, sr), d = buf.getChannelData(0);
+      for (let bar = 0; bar < bars; bar++) {
+        const t0 = bar * 4 * beat;
+        if (kind === 'perc') {
+          for (let e = 0; e < 16; e++) {
+            const o = Math.round((t0 + e * beat / 4) * sr);
+            const n = Math.round(0.05 * sr);
+            for (let i = 0; i < n && o + i < len; i++) d[o + i] += (Math.random() * 2 - 1) * 0.18 * Math.exp(-i / (sr * 0.012)) * (e % 2 ? 0.5 : 1);
+          }
+        } else {
+          const roots = [55, 49, 41.2, 43.65];
+          const f = roots[Math.floor(bar / 2) % 4];
+          for (const b of [0, 1.5, 2.5]) {
+            const o = Math.round((t0 + b * beat) * sr), n = Math.round(beat * 0.7 * sr);
+            for (let i = 0; i < n; i++) {
+              const t = i / sr, env = Math.exp(-2.4 * t);
+              const j = (o + i) % len;
+              d[j] += Math.sin(2 * Math.PI * f * t) * 0.28 * env;
+            }
+          }
+        }
+      }
+      return buf;
+    }
+    const mk = (buf) => {
+      const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+      const g = c.createGain(); g.gain.value = 0.0001;
+      src.connect(g); g.connect(c.destination); src.start();
+      return g;
+    };
+    KP4.layers = { perc: mk(make('perc')), bass: mk(make('bass')), ctx: c };
+  } catch (e) { KP4.layers = null; }
+}
+function kp4UpdateLayers() {
+  if (!KP4.layers || KP4.lowPower) {
+    if (KP4.layers) { try { KP4.layers.perc.gain.value = 0; KP4.layers.bass.gain.value = 0; } catch (e) {} }
+    return;
+  }
+  const n = G.mode === 'play' ? kp4NightAmount() : 0;
+  const muted = Audio.stats && Audio.stats().masterGain === 0;
+  const perc = muted ? 0 : (n > 0.28 ? (n - 0.28) * 0.16 : 0);
+  const bass = muted ? 0 : (n > 0.55 ? (n - 0.55) * 0.22 : 0);
+  const twist = G.acid ? (KP4.world === 1 ? 1.35 : KP4.world === 2 ? 0.8 : 1.1) : 1;
+  try {
+    KP4.layers.perc.gain.setTargetAtTime(perc * twist, KP4.layers.ctx.currentTime, 0.4);
+    KP4.layers.bass.gain.setTargetAtTime(bass * twist, KP4.layers.ctx.currentTime, 0.6);
+    if (G.acid) KP4.layers.ctx && KP4.layers.bass; 
+  } catch (e) {}
+}
+
+// ---- D. warp worlds ----------------------------------------------------
+const KP4_WORLDS = [
+  { id: 0, name: 'MOONLIT VORTEX', sub: 'CATCH THE FIREFLIES' },
+  { id: 1, name: 'GOLD MONEY RAIN', sub: 'GRAB THE KROCCO STACKS' },
+  { id: 2, name: 'UNDERWATER LILY MAZE', sub: 'SWIM THE LILY PATH' },
+];
+function kp4PickWorld() {
+  // rotate in order, never repeating the previous world
+  let next = (KP4.lastWorld + 1) % KP4_WORLDS.length;
+  KP4.lastWorld = next;
+  KP4.world = next;
+  return next;
+}
+const kp4TryAcidBase = tryAcid;
+tryAcid = function () {
+  const before = G.acid;
+  const r = kp4TryAcidBase();
+  if (!before && G.acid) {
+    G.acid.world = kp4PickWorld();
+    G.acid.worldSplash = 2.2;
+    KP4.worlds.push(KP4_WORLDS[G.acid.world].name);
+    kp4Say('warp');
+  }
+  return r;
+};
+function kp4DrawWorldBackdrop(A) {
+  const t = A.el, world = A.world || 0;
+  if (world === 0) return false;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip();
+  if (world === 1) {
+    const g = ctx.createLinearGradient(0, HUD, 0, HUD + TH);
+    g.addColorStop(0, '#3a2406'); g.addColorStop(0.5, '#7a4e0c'); g.addColorStop(1, '#2a1604');
+    ctx.fillStyle = g; ctx.fillRect(0, HUD, LW, TH);
+    ctx.save(); ctx.translate(LW / 2, HUD + 520); ctx.rotate(t * 0.08);
+    for (let i = 0; i < 8; i++) {
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = i % 2 ? 'rgba(255, 208, 80, 0.16)' : 'rgba(255, 170, 40, 0.10)';
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 520, -0.18, 0.18); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    const coins = KP4.lowPower ? 10 : 22;
+    for (let i = 0; i < coins; i++) {
+      const x = 30 + (i * 97) % 540;
+      const y = HUD + ((t * (70 + (i % 5) * 18) + i * 80) % (TH + 40)) - 20;
+      ctx.fillStyle = '#ffd45a';
+      ctx.beginPath(); ctx.ellipse(x, y, 9, 12, 0.2, 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = '#fff1b0'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#8a5a10'; ctx.font = '10px ' + FONT; ctx.textAlign = 'center'; ctx.fillText('$', x, y + 3);
+    }
+    // money stacks
+    for (let i = 0; i < 3; i++) {
+      const x = 120 + i * 170, y = HUD + 250 + Math.sin(t + i) * 8;
+      for (let k = 0; k < 4; k++) {
+        ctx.fillStyle = k % 2 ? '#3f8f46' : '#2f7438';
+        ctx.fillRect(x, y + k * 8, 54, 7);
+        ctx.strokeStyle = '#d8f0a8'; ctx.strokeRect(x, y + k * 8, 54, 7);
+      }
+    }
+  } else {
+    const g = ctx.createLinearGradient(0, HUD, 0, HUD + TH);
+    g.addColorStop(0, '#063044'); g.addColorStop(0.55, '#0a4d62'); g.addColorStop(1, '#04202c');
+    ctx.fillStyle = g; ctx.fillRect(0, HUD, LW, TH);
+    ctx.strokeStyle = 'rgba(150, 230, 255, 0.18)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      for (let x = 0; x <= LW; x += 16) {
+        const y = HUD + 140 + i * 150 + Math.sin(x * 0.02 + t * 1.4 + i) * 16;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = t * 0.25 + i;
+      const x = LW / 2 + Math.cos(a) * (90 + i * 36);
+      const y = HUD + 520 + Math.sin(a * 1.2) * (120 + i * 28);
+      ctx.fillStyle = i % 2 ? 'rgba(70, 170, 110, 0.75)' : 'rgba(40, 130, 120, 0.75)';
+      ctx.beginPath(); ctx.arc(x, y, 26, 0.4, Math.PI * 2); ctx.lineTo(x, y); ctx.fill();
+    }
+    if (!KP4.lowPower) {
+      for (let i = 0; i < 12; i++) {
+        const x = 40 + (i * 47) % 520;
+        const y = HUD + TH - ((t * 40 + i * 70) % TH);
+        ctx.strokeStyle = 'rgba(190,240,255,0.45)';
+        ctx.beginPath(); ctx.arc(x, y, 4 + (i % 3), 0, 6.2832); ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+  kpRedrawWarpHardware(t);
+  drawFlippers();
+  return true;
+}
+const kp4DrawAcidBase = drawAcid;
+drawAcid = function (dt) {
+  const A = G.acid;
+  if (A && A.world) {
+    kp4DrawAcidBase(dt);
+    kp4DrawWorldBackdrop(A);
+  } else kp4DrawAcidBase(dt);
+};
+const kp4AcidTopBase = drawAcidTop;
+drawAcidTop = function (dt) {
+  kp4AcidTopBase(dt);
+  const A = G.acid; if (!A) return;
+  const world = KP4_WORLDS[A.world || 0];
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.font = '14px ' + FONT; ctx.fillStyle = '#ffe08a';
+  ctx.fillText(world.name, LW / 2, HUD + 78);
+  if (A.worldSplash > 0) {
+    A.worldSplash -= dt;
+    ctx.fillStyle = 'rgba(4, 8, 12, 0.62)'; ctx.fillRect(0, HUD + 300, LW, 180);
+    ctx.font = '42px ' + FONT; ctx.fillStyle = A.world === 1 ? '#ffd45a' : A.world === 2 ? '#9fffe8' : '#d7c6ff';
+    ctx.fillText(world.name, LW / 2, HUD + 380);
+    ctx.font = '20px ' + FONT; ctx.fillStyle = '#f6e7bf';
+    ctx.fillText(world.sub, LW / 2, HUD + 420);
+  }
+  // world-flavored goal labels
+  if (A.world === 1 || A.world === 2) {
+    const x = 14, y = HUD + 92, w = 250, h = 92;
+    ctx.fillStyle = 'rgba(8,4,24,0.82)'; ctx.beginPath(); ctx.roundRect(x, y, w, h, 12); ctx.fill();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '13px ' + FONT;
+    const rows = A.world === 1 ? [
+      ['MONEY STACKS ' + Math.min(A.rainCaught || 0, A.flyGoal || 18) + '/' + (A.flyGoal || 18), A.goalFlies],
+      ['SPELL W A R P', A.goalWarp],
+      ['GOLD LILIES ' + Math.min(A.lilySeq || 0, 4) + '/4', A.goalLilies],
+    ] : [
+      ['BUBBLES ' + Math.min(A.rainCaught || 0, A.flyGoal || 18) + '/' + (A.flyGoal || 18), A.goalFlies],
+      ['SPELL W A R P', A.goalWarp],
+      ['LILY MAZE ' + Math.min(A.lilySeq || 0, 4) + '/4', A.goalLilies],
+    ];
+    rows.forEach(([txt, done], i) => {
+      ctx.fillStyle = done ? '#b9f26a' : '#f6e7bf';
+      ctx.fillText((done ? '✓ ' : '○ ') + txt, x + 12, y + 18 + i * 24);
+    });
+  }
+  ctx.restore();
+};
+const kp4FinaleBase = kpWarpFinale;
+kpWarpFinale = function (A) {
+  kp4FinaleBase(A);
+  if (A) A.worldName = KP4_WORLDS[A.world || 0].name;
+};
+
+// ---- E. flipper feel ---------------------------------------------------
+function kp4FlipperInput(dt) {
+  for (let i = 0; i < 2; i++) {
+    const f = T.flippers[i];
+    if (!f) continue;
+    if (f.held && !KP4.flipWas[i]) {
+      KP4.flipPress[i] = G.time;
+      KP4.catchUntil[i] = G.time + 0.14; // live catch window
+      kp4Haptic(8);
+    }
+    if (!f.held && KP4.flipWas[i]) {
+      const heldFor = G.time - KP4.flipPress[i];
+      if (heldFor < 0.16) kp4TapPass(f);
+    }
+    KP4.flipWas[i] = !!f.held;
+  }
+}
+function kp4TapPass(f) {
+  for (const b of G.balls) {
+    if (b.state !== 'play') continue;
+    const dx = b.x - f.px, dy = b.y - f.py;
+    if (Math.hypot(dx, dy) > f.len + 28) continue;
+    if (b.cradleHold && G.time - b.cradleHold < 0.35 || Math.hypot(b.vx, b.vy) < 260) {
+      // tap-pass: short tap sends a cradled ball across to the other flipper
+      b.vx = f.side === 0 ? 420 : -420;
+      b.vy = -180;
+      b.cradleHold = 0;
+    }
+  }
+}
+const kp4FeelBase = flipperFeel;
+flipperFeel = function (b, f, t, nx, ny) {
+  kp4FeelBase(b, f, t, nx, ny);
+  const idx = f.side === 0 ? 0 : 1;
+  const sp = Math.hypot(b.vx, b.vy);
+  // live catch: flipper pressed just before contact deadens the bounce
+  if (f.held && G.time < KP4.catchUntil[idx] && ny < -0.15) {
+    b.vx *= 0.45; b.vy *= 0.35;
+    b.cradleHold = G.time;
+  }
+  // stronger cradle damping while held up
+  if (f.held && Math.abs(f.a - f.up) < 0.05 && ny < -0.25 && t < 0.7 && sp < 640) {
+    b.vx *= 0.82; b.vy *= 0.82;
+    if (Math.hypot(b.vx, b.vy) < 18) { b.vx = 0; b.vy = 0; }
+    b.cradleHold = G.time;
+  }
+  // post-pass: releasing a cradle lets the ball roll down toward the tip instead of popping up
+  if (!f.held && b.cradleHold && G.time - b.cradleHold < 0.22 && t > 0.35) {
+    const dir = f.side === 0 ? 1 : -1;
+    b.vx += dir * 40;
+    b.vy = Math.min(b.vy, 80);
+  }
+};
+const kp4StepBase = stepFlippers;
+stepFlippers = function (h) {
+  kp4StepBase(h);
+  // slightly snappier rise, softer return
+  for (const f of T.flippers) {
+    if (!f.held && Math.abs(f.w) > 0 && Math.abs(f.a - f.rest) < 0.08) f.w *= 0.6;
+  }
+};
+
+// optional nudge gesture: swipe up on the lower half
+const KP4_SWIPE = new Map();
+canvas.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    const [x, y] = toLogical(t);
+    KP4_SWIPE.set(t.identifier, { x, y, t: performance.now() });
+  }
+}, { passive: true });
+canvas.addEventListener('touchmove', e => {
+  if (G.mode !== 'play') return;
+  for (const t of e.changedTouches) {
+    const s = KP4_SWIPE.get(t.identifier); if (!s) continue;
+    const [x, y] = toLogical(t);
+    if (s.y > HUD + 620 && s.y - y > 70 && Math.abs(x - s.x) < 80 && performance.now() - s.t < 420) {
+      doNudge(0);
+      KP4_SWIPE.delete(t.identifier);
+    }
+  }
+}, { passive: true });
+
+// ---- G. score card -----------------------------------------------------
+const kp4FinishBase = finishEntry;
+finishEntry = function (handle) {
+  try { if (PIC.data) { KP4.cardPic = PIC.data; localStorage.setItem('krocco_pinball_pic_v1', PIC.data); } } catch (e) {}
+  return kp4FinishBase(handle);
+};
+renderScoreCard = function () {
+  const c = document.createElement('canvas'); c.width = 1200; c.height = 675;
+  const x = c.getContext('2d');
+  const bg = x.createLinearGradient(0, 0, 1200, 675);
+  bg.addColorStop(0, '#12352c'); bg.addColorStop(0.55, '#0a1c18'); bg.addColorStop(1, '#06110e');
+  x.fillStyle = bg; x.fillRect(0, 0, 1200, 675);
+  x.strokeStyle = '#d8b56a'; x.lineWidth = 10; x.strokeRect(18, 18, 1164, 639);
+  x.strokeStyle = '#b9f26a'; x.lineWidth = 3; x.strokeRect(34, 34, 1132, 607);
+  x.fillStyle = '#ffe08a'; x.font = '54px ' + FONT; x.textAlign = 'left';
+  x.fillText('Krocco Pinball by Ogbe', 70, 100);
+  const crew = RUN.crew >= 0 && RUN.crew < 5 ? RUN.crew : CREW.sel;
+  const pic = KP4.cardPic;
+  const art = IMG['cut' + crew] || IMG.ogbe;
+  x.save();
+  x.beginPath(); x.arc(230, 340, 150, 0, 6.2832); x.clip();
+  x.fillStyle = '#082018'; x.fillRect(70, 180, 320, 320);
+  if (pic) {
+    const im = thumbImage(pic);
+    if (im) x.drawImage(im, 80, 190, 300, 300);
+    else if (art) x.drawImage(art, 80, 190, 300, 300);
+  } else if (art) x.drawImage(art, 70, 180, 320, 340);
+  x.restore();
+  x.strokeStyle = '#d8b56a'; x.lineWidth = 6; x.beginPath(); x.arc(230, 340, 150, 0, 6.2832); x.stroke();
+  const score = Math.floor(G.lastScore || RUN.score || 0);
+  x.fillStyle = '#9fc7a8'; x.font = '28px ' + FONT; x.fillText('FINAL SCORE', 450, 180);
+  x.fillStyle = '#b9f26a'; x.font = '84px ' + FONT; x.fillText(fmt(score), 450, 270);
+  const who = cardWho();
+  x.fillStyle = '#fff'; x.font = '36px ' + FONT;
+  x.fillText(who.handle ? '@' + who.handle.toUpperCase() : (who.name || 'KROCCO'), 450, 325);
+  dailyLoad();
+  const goals = dailyGoals(DAILY.day);
+  const doneN = goals.filter(g => DAILY.done[g.id] || dailyProgress(g) >= g.goal).length;
+  const worlds = KP4.worlds.length ? Array.from(new Set(KP4.worlds)).join(' · ') : 'NONE';
+  const stats = [
+    ['BEST COMBO', RUN.maxCombo > 1 ? RUN.maxCombo + 'X' : '—'],
+    ['WARP WORLDS', worlds],
+    ['DAILY GOALS', doneN + '/' + goals.length],
+    ['WARPS', String(RUN.acid || 0)],
+  ];
+  stats.forEach(([l, v], i) => {
+    const sx = 450, sy = 380 + i * 52;
+    x.fillStyle = '#9fc7a8'; x.font = '22px ' + FONT; x.textAlign = 'left'; x.fillText(l, sx, sy);
+    x.fillStyle = '#ffe08a'; x.font = '26px ' + FONT; x.textAlign = 'right';
+    const txt = String(v); fitFont(x, txt, 26, 420); x.fillText(txt, 1120, sy);
+  });
+  x.textAlign = 'left'; x.fillStyle = '#b9f26a'; x.font = '24px ' + FONT;
+  x.fillText('0gbe.github.io/krocco-pinball/', 70, 620);
+  return c;
+};
+
+const KP4_SHARE = { x: 36, y: HUD + 976, w: 168, h: 42 };
+const KP4_DL = { x: 216, y: HUD + 976, w: 168, h: 42 };
+const KP4_X = { x: 396, y: HUD + 976, w: 168, h: 42 };
+drawCardButton = function () {
+  if (!cardVisible()) return;
+  ctx.save();
+  ctx.fillStyle = '#050605'; ctx.fillRect(24, KP4_SHARE.y - 6, LW - 48, KP4_SHARE.h + 12);
+  for (const [r, label] of [[KP4_SHARE, 'SHARE'], [KP4_DL, 'DOWNLOAD'], [KP4_X, 'POST ON X']]) {
+    ctx.fillStyle = '#0c140e'; ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.strokeStyle = LIME; ctx.lineWidth = 2.5; ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.font = '18px ' + FONT; ctx.textAlign = 'center'; ctx.fillStyle = LIME;
+    ctx.fillText(label, r.x + r.w / 2, r.y + 27);
+  }
+  ctx.restore();
+};
+async function kp4CardBlob() {
+  const c = renderScoreCard(); CARD.canvas = c; CARD.preview = true;
+  return new Promise(res => { try { c.toBlob(res, 'image/png'); } catch (e) { res(null); } });
+}
+async function kp4ShareCard() {
+  const blob = await kp4CardBlob();
+  if (!blob) { CARD.status = 'PREVIEW'; return; }
+  try {
+    const file = new File([blob], 'krocco-pinball-score.png', { type: 'image/png' });
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'Krocco Pinball by Ogbe', text: 'Krocco Pinball by Ogbe' });
+      CARD.status = 'SHARED'; return;
+    }
+  } catch (e) { if (e && e.name === 'AbortError') { CARD.status = 'PREVIEW'; return; } }
+  try { downloadBlob(blob); CARD.status = 'SAVED'; } catch (e) { CARD.status = 'PREVIEW'; }
+}
+async function kp4DownloadCard() {
+  const blob = await kp4CardBlob();
+  if (!blob) { CARD.status = 'PREVIEW'; return; }
+  try { downloadBlob(blob); CARD.status = 'SAVED'; } catch (e) { CARD.status = 'PREVIEW'; }
+}
+function kp4PostX() {
+  renderScoreCard(); CARD.preview = true;
+  const score = fmt(Math.floor(G.lastScore || 0));
+  const who = cardWho();
+  const text = 'I scored ' + score + ' on Krocco Pinball by Ogbe' + (who.handle ? ' as @' + who.handle : '') + '. Attach the downloaded score card.';
+  const u = 'https://x.com/intent/post?text=' + encodeURIComponent(text) + '&url=' + encodeURIComponent('https://0gbe.github.io/krocco-pinball/');
+  try { const w = window.open(u, '_blank', 'noopener,noreferrer'); if (w) w.opener = null; } catch (e) {}
+  CARD.status = 'POST';
+}
+function kp4CardPointer(x, y) {
+  if (y < 162 && y > 124 && x > 446 && x < 520) {
+    KP4.voiceOn = !KP4.voiceOn;
+    try { localStorage.setItem('krocco_pinball_voice_v1', KP4.voiceOn ? '1' : '0'); } catch (e) {}
+    return true;
+  }
+  if (!cardVisible()) return false;
+  if (inRect(KP4_SHARE, x, y)) { kp4ShareCard(); return true; }
+  if (inRect(KP4_DL, x, y)) { kp4DownloadCard(); return true; }
+  if (inRect(KP4_X, x, y)) { kp4PostX(); return true; }
+  // swallow old share/card buttons so they don't double-fire
+  if (inRect(SHARE_BTN_L, x, y) || inRect(CARD_BTN, x, y)) return true;
+  return false;
+}
+canvas.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    const [x, y] = toLogical(t);
+    if (kp4CardPointer(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }
+}, { passive: false, capture: true });
+canvas.addEventListener('mousedown', e => {
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) / VS, y = (e.clientY - r.top) / VS;
+  if (kp4CardPointer(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+
+const kp4PreviewBase = drawCardPreview;
+drawCardPreview = function () {
+  kp4PreviewBase();
+  if (!CARD.preview) return;
+  if (CARD.status === 'POST') {
+    ctx.save(); ctx.textAlign = 'center'; ctx.font = '15px ' + BODY; ctx.fillStyle = PAPER;
+    ctx.fillText('Download the card, then attach it to your X post.', LW / 2, HUD + 690);
+    ctx.restore();
+  }
+};
+
+// frame hooks
+const kp4RenderBase = render;
+render = function (dt) {
+  kp4MouthMood(dt);
+  kp4FlipperInput(dt);
+  kp4RenderBase(dt);
+  kp4DrawNight();
+  kp4DrawVoiceToggle();
+  if (G.mode === 'scores' && !G.menuBoard && G.lastScore > 0) drawCardButton();
+  kp4UpdateLayers();
+  if (dt > 1 / 28) KP4.fpsSlow += dt; else KP4.fpsSlow = Math.max(0, KP4.fpsSlow - dt);
+  if (KP4.fpsSlow > 1.5) KP4.lowPower = true;
+};
+
+if (window.KP) {
+  window.KP.kp4 = KP4;
+  window.KP.kp4Worlds = KP4_WORLDS;
+  window.KP.renderScoreCard = () => renderScoreCard();
+}
+
+
+const kp4DailyPanelBase = drawDailyPanel;
+drawDailyPanel = function (y, compact) {
+  if (compact === 'tiny' && G.mode === 'scores' && !G.menuBoard && G.lastScore > 0) return;
+  return kp4DailyPanelBase(y, compact);
+};
+
 // boot (after all feature blocks are initialised)
 buildTable(); buildAcid(); installMiniFlipper(); reshapeKrocco();
 HS = loadScores(); NET.pend = loadPending().length; CLOUD.pend = loadCloudPending().length; cloudKick();
