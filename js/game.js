@@ -25,15 +25,15 @@ const fmt = n => Math.floor(n).toLocaleString('en-US');
 // Display names are game nicknames (descriptive placeholders), not official lore names.
 const CHARS = [
   { key: 'char1_pink_cap_beard', nick: 'CLASSIC', color: '#7fe0c0',
-    mode: 'LILY POP PARTY', desc: 'Bonk the lily bumpers 20x', line: 'Rough day. Still chill.' },
+    mode: 'FIREFLY FRENZY', desc: 'Bonk the lily bumpers 20x', line: 'Rough day. Still chill.' },
   { key: 'char2_red_hat_flower', nick: 'PARTY', color: LIME,
-    mode: 'SWAMP CLUB: GHOST RUN', desc: 'Hit the ghost shot 4x', line: 'Show up and vanish.' },
+    mode: 'REED MAZE RUN', desc: 'Hit the ghost shot 4x', line: 'Show up and vanish.' },
   { key: 'char3_pepe_cash_fist', nick: 'KING', color: GOLD,
-    mode: 'GOLDEN KROCCO: STACK IT', desc: 'Collect 15 flies & shots', line: 'Stack the flies, homie.' },
+    mode: 'LOG JAM', desc: 'Collect 15 flies & shots', line: 'Stack the flies, homie.' },
   { key: 'char4_purple_flattop', nick: 'GOLD', color: PURPLE,
-    mode: 'GOLDEN HOUR: EVERY ANGLE', desc: 'Hit all 5 shots', line: 'Every angle, all chill.' },
+    mode: 'MOONLIT CROSSING', desc: 'Hit all 5 shots', line: 'Every angle, all chill.' },
   { key: 'char5_green_hair_cup', nick: 'PINK', color: PINK,
-    mode: 'PINK DREAM: 2X', desc: '2-ball, 6 shots, 2x score', line: 'Keep it chill. Keep it Krocco.' },
+    mode: 'CROC CHOMP FEAST', desc: '2-ball, 6 shots, 2x score', line: 'Keep it chill. Keep it Krocco.' },
 ];
 
 // ---------------------------------------------------------------- assets
@@ -590,13 +590,13 @@ function addJrok(n, x, y) {
   const th = [0, 30, 80, 150];
   if (G.level < 4 && G.levelJrok >= th[G.level]) levelUp();
 }
-const AURA = ['', 'CHILL', 'CCFF00 POWER', 'SWAMP GLOW', 'OVERDRIVE'];
+const AURA = ['', 'CHILL', 'CCFF00 POWER', 'SWAMP GLOW', 'FULL MOON'];
 function levelUp() {
   G.level++;
   Audio.S.levelup(); shake(10); flash(LIME);
   if (G.level === 2) callout('LEVEL 2', 'LILY POWER · 2X', LIME);
   if (G.level === 3) callout('LEVEL 3', 'SWAMP GLOW · 3X', '#ffd31a');
-  if (G.level === 4) { callout('OVERDRIVE', 'FIREFLY STORM · 4X', LIME); G.storm = 20; Audio.S.horn(); }
+  if (G.level === 4) { callout('FULL MOON', 'FIREFLY STORM · 4X', LIME); G.storm = 20; Audio.S.horn(); }
 }
 
 // ---------------------------------------------------------------- balls
@@ -685,7 +685,9 @@ function crossH(py, y, line) { return py < line && y >= line; } // moving down a
 function crossUp(py, y, line) { return py > line && y <= line; }
 function sensors(b, px, py) {
   // top lanes (rolling down through)
-  if (crossH(py, b.y, 118) && b.y < 160) {
+  if (KP_LAYOUT.lanes) {
+    for (let i = 0; i < 4; i++) { const L = KP_LAYOUT.lanes[i], ly = (L.top + L.bot) / 2 + 8; if (crossH(py, b.y, ly) && Math.abs(b.x - L.x) < 30) laneHit(i, b); }
+  } else if (crossH(py, b.y, 118) && b.y < 160) {
     for (let i = 0; i < 4; i++) if (Math.abs(b.x - LANES[i]) < 30) laneHit(i, b);
   }
   // $JROK coin lanes (inlanes) and outlanes
@@ -701,9 +703,10 @@ function sensors(b, px, py) {
   // ramp entrances
   if (b.vy < -240 && b.y < 532 && b.y > 480) {
     if (b.x > 124 && b.x < 162) captureRamp(b, 'lramp');
-    else if (b.x > 398 && b.x < 436) captureRamp(b, 'rramp');
+
   }
   if (b.state !== 'play') return;
+  kpLogSensor(b, px, py);
   // saucer
   const dx = b.x - SAUCER.x, dy = b.y - SAUCER.y, d = Math.hypot(dx, dy);
   const sv = Math.hypot(b.vx, b.vy), cool = G.time - (b.ejectT || -99) < 1.6;
@@ -819,14 +822,14 @@ function endMode() {
 }
 function startMultiball(kind) {
   G.multiball = true; G.mbKind = kind; G.jackpots = 0; G.superLit = false; G.stats.mb = (G.stats.mb || 0) + 1;
-  callout('SWAMP CLUB MULTIBALL', '3-BALL MULTIBALL · RAMPS & ORBITS = JACKPOT', LIME, 2.6);
+  callout('LILY LAGOON MULTIBALL', '3-BALL MULTIBALL · RAMPS & ORBITS = JACKPOT', LIME, 2.6);
   Audio.S.jackpot(); flash(LIME, 0.6); shake(14);
   addMultiballBalls(2); G.ballSave = Math.max(G.ballSave, 10);
 }
 function startWizard() { G.stats.wizard = (G.stats.wizard || 0) + 1;
   G.wizard = true; G.done = [false, false, false, false, false];
-  G.multiball = true; G.mbKind = 'wizard'; G.wizT = 60; charPop(G.litChar, 'KING OF THE SWAMP');
-  callout('KING OF THE SWAMP', 'ONE CROWN · EVERY SHOT 1,000,000', GOLD, 3); addMultiballBalls(2); G.ballSave = 12;
+  G.multiball = true; G.mbKind = 'wizard'; G.wizT = 60; charPop(G.litChar, 'CROWN OF THE LAGOON');
+  callout('CROWN OF THE LAGOON', 'ONE CROWN · EVERY SHOT 1,000,000', GOLD, 3); addMultiballBalls(2); G.ballSave = 12;
 }
 function endMultiball() {
   if (!G.multiball) return;
@@ -1563,7 +1566,7 @@ function drainBall(b) {
   b.state = 'gone'; G.stats.drains++;
   const live = G.balls.filter(x => x.state !== 'gone').length;
   if (G.ballSave > 0) {
-    G.serveQueue++; G.serveT = 0.6; callout('BALL SAVED', 'STILL CHILL', LIME, 1.4); Audio.S.save(); return;
+    G.serveQueue++; G.serveT = 0.6; callout('BALL SAVED', 'SWAMP CALM', LIME, 1.4); Audio.S.save(); return;
   }
   if (live + G.serveQueue >= 2) { return; }
   if (live + G.serveQueue === 1) { endMultiball(); return; }
@@ -1738,7 +1741,7 @@ function unstick(b, why = '') {
   b.lastKick = G.time; b.hist.length = 0; b.longHist.length = 0; b.stuckT = 0;
   if (b.kicks >= 3) { teleport(b); return; }
   b.vx = rand(-420, 420) + (b.x < 280 ? 200 : -200); b.vy = -rand(900, 1300);
-  shake(8); burst(b.x, b.y, LIME, 16); callout('ROUGH DAY. STILL CHILL.', 'BALL KICKED LOOSE', LIME, 1.2);
+  shake(8); burst(b.x, b.y, LIME, 16); callout('MOON RISE. SWAMP CALM.', 'BALL KICKED LOOSE', LIME, 1.2);
 }
 function teleport(b) {
   G.stats.teleports++;
@@ -1755,7 +1758,7 @@ function update(dt) {
   const prevHeld = T.flippers.map(f => f.held);
   T.flippers[0].held = !NUDGE.tilt && (keys.left || touch.left || (bot && botState.flip[0]));
   T.flippers[1].held = !NUDGE.tilt && (keys.right || touch.right || (bot && botState.flip[1]));
-  if (T.mini) { const mh = !G.acid && T.flippers[1].held; if (mh && !T.mini.held) Audio.S.miniflip(); T.mini.held = mh; }
+  if (T.mini) { const mh = !G.acid && T.flippers[T.mini.upperLeft ? 0 : 1].held; if (mh && !T.mini.held) Audio.S.miniflip(); T.mini.held = mh; }
   T.flippers.forEach(f => { if (f.held) f.lastHeld = G.time; });
   T.flippers.forEach((f, i) => { if (f.held && !prevHeld[i]) { Audio.S.flipper(i); if (!G.acid) { G.laneSpin++; rotateLanes(i === 0 ? -1 : 1); } } });
   nudgeUpdate(dt);
@@ -1913,7 +1916,7 @@ function buildStatic() {
   }
   // lineup frame (5 junkies) — painted plates
   for (let i = 0; i < 5; i++) { const x = 196 + i * 42, y = 790; x2.fillStyle = 'rgba(0,0,0,0.6)'; x2.beginPath(); x2.arc(x, y, 19, 0, Math.PI * 2); x2.fill(); }
-  graffiti(x2, 'THE HOMIES', 280, 760, 13, 0, PAPER, 0.5, 0, R);
+  graffiti(x2, 'THE KROCCOS', 280, 760, 13, 0, PAPER, 0.5, 0, R);
   // shooter lane floor (v5: brushed dark metal channel with neon edge strips)
   { const slg = x2.createLinearGradient(541, 0, 580, 0); slg.addColorStop(0, '#1b1d22'); slg.addColorStop(0.5, '#0a0b0e'); slg.addColorStop(1, '#23262c'); x2.fillStyle = slg; x2.fillRect(541, 300, 39, 800);
     x2.fillStyle = 'rgba(204,255,0,0.35)'; x2.fillRect(542, 300, 1.5, 800); x2.fillStyle = 'rgba(255,63,216,0.35)'; x2.fillRect(577, 300, 1.5, 800); }
@@ -1942,7 +1945,7 @@ function buildStatic() {
   const label = (t, x, y, rot = 0, c = PAPER, s = 11) => { x2.save(); x2.translate(x, y); x2.rotate(rot); x2.font = uiFont(s + 1, 900); x2.textAlign = 'center'; x2.textBaseline = 'middle'; const tw = x2.measureText(t).width; x2.globalAlpha = 0.78; x2.fillStyle = '#07040e'; x2.beginPath(); x2.roundRect ? x2.roundRect(-tw / 2 - 7, -s * 0.8, tw + 14, s * 1.6, 5) : x2.rect(-tw / 2 - 7, -s * 0.8, tw + 14, s * 1.6); x2.fill(); x2.strokeStyle = c; x2.globalAlpha = 0.45; x2.lineWidth = 1; x2.stroke(); x2.globalAlpha = 0.98; x2.fillStyle = c; x2.fillText(t, 0, 0.5); x2.restore(); };
   label('LILY LOOP', 143, 566, 0, LIME); label('MANGROVE', 417, 566, 0, LIME);
   label('LILY POPS', 280, 385, 0, PAPER, 10);
-  label('SNAP SNAP', 505, 750, -Math.PI / 2, PAPER, 10);
+  label('KROC KROC', 505, 750, -Math.PI / 2, PAPER, 10);
   label('K R O C', 55, 700, -Math.PI / 2, PAPER, 10);
   label('FLY', 80, 868, 0, LIME, 9); label('FLY', 480, 868, 0, LIME, 9);
 
@@ -1993,7 +1996,7 @@ function drawTable(dt) {
   }
   // v6: Illuminated H-O-O-D circular arcade rollover bulbs with dark metallic bezels
   LANES.forEach((x, i) => {
-    const lit = G.lanes[i], skill = G.skill.t > 0 && G.skill.lane === i, cy = 166 + HUD, r = 15;
+    const lit = G.lanes[i], skill = G.skill.t > 0 && G.skill.lane === i, cy = (KP_LAYOUT.lanes ? (KP_LAYOUT.lanes[i].top + KP_LAYOUT.lanes[i].bot) / 2 + 8 : 166) + HUD, r = 15;
     const blinkOn = skill && Math.sin(t * 14) > 0;
     const activeCol = lit ? LIME : skill ? GOLD : '#4e5a44';
     ctx.save();
@@ -2018,9 +2021,9 @@ function drawTable(dt) {
     ctx.restore();
   });
   // v6: Dark-backed neon bevel plates for GOLD PIPE & DIAMOND PIPE
-  [[205, 'GOLD LILY', GOLD, G.pipes.gold], [355, 'DIAMOND LILY', DIAMOND, G.pipes.diamond]].forEach(([px, txt, col, on]) => {
+  [[352, 'GOLD LILY', GOLD, G.pipes.gold], [452, 'DIAMOND LILY', DIAMOND, G.pipes.diamond]].forEach(([px, txt, col, on]) => {
     ctx.save();
-    const py = 197 + HUD, pw = 86, ph = 18;
+    const py = (px === 352 ? 262 : 282) + HUD, pw = 86, ph = 18;
     ctx.fillStyle = on ? 'rgba(18,14,6,0.92)' : 'rgba(8,6,14,0.82)';
     v5RR(ctx, px - pw / 2, py - ph / 2, pw, ph, 5); ctx.fill();
     ctx.strokeStyle = col; ctx.globalAlpha = on ? 0.95 : 0.42; ctx.lineWidth = on ? 1.8 : 1;
@@ -2286,7 +2289,7 @@ function drawHUD() {
     // status line
     let line = '', col = PAPER, bar = -1;
     if (G.md) { line = `${CHARS[G.md.id].mode}  ${G.md.prog}/${G.md.goal}`; col = CHARS[G.md.id].color; bar = G.md.t / MODE_TIME[G.md.id]; }
-    else if (G.wizard) { line = `KING OF THE SWAMP ${Math.ceil(G.wizT)}`; col = GOLD; bar = G.wizT / 60; }
+    else if (G.wizard) { line = `CROWN OF THE LAGOON ${Math.ceil(G.wizT)}`; col = GOLD; bar = G.wizT / 60; }
     else if (G.multiball) { line = `JACKPOT ${fmt(G.jackpot * mult())}`; col = LIME; }
     else if (G.lockLit) { line = 'LOCK LIT — SHOOT THE WARP HOLE'; col = LIME; }
     else if (G.modeLit) { line = `${CHARS[G.litChar].mode} LIT AT THE WARP HOLE`; col = CHARS[G.litChar].color; }
@@ -2294,7 +2297,7 @@ function drawHUD() {
     ctx.textAlign = 'left'; fitFont(ctx, line, 13, Wd - 20, UI_FONT); ctx.font = '800 ' + ctx.font; ctx.fillStyle = col; ctx.fillText(line, X + 10, 116);
     if (bar >= 0) { ctx.fillStyle = '#1a1d17'; ctx.fillRect(X + 10, 124, Wd - 20, 8); ctx.fillStyle = col; ctx.fillRect(X + 10, 124, (Wd - 20) * clamp(bar, 0, 1), 8); }
     else if (RIVAL.target || RIVAL.top) { /* rival pill occupies bottom-left; SOUND button occupies bottom-right */ }
-    else { ctx.font = `11px ${BODY}`; ctx.fillStyle = '#8a9678'; ctx.fillText(G.pipes.gold || G.pipes.diamond ? `LILIES: ${G.pipes.gold ? 'GOLD 1.75×' : ''} ${G.pipes.diamond ? 'DIAMOND 2.5×' : ''}` : 'ROUGH DAY. STILL CHILL.', X + 10, 140); }
+    else { ctx.font = `11px ${BODY}`; ctx.fillStyle = '#8a9678'; ctx.fillText(G.pipes.gold || G.pipes.diamond ? `LILIES: ${G.pipes.gold ? 'GOLD 1.75×' : ''} ${G.pipes.diamond ? 'DIAMOND 2.5×' : ''}` : 'MOON RISE. SWAMP CALM.', X + 10, 140); }
   } else {
     ctx.font = `26px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.fillText('KROCCO PINBALL', X + Wd / 2, 58);
     { const t2 = G.mode === 'initials' ? 'PUT YOUR NAME IN THE SWAMP' : 'THE SWAMP IS OPEN'; fitFont(ctx, t2, 15, Wd - 20); ctx.fillStyle = PAPER; ctx.fillText(t2, X + Wd / 2, 88); }
@@ -2337,7 +2340,7 @@ function drawMenuBtn(r, label, primary) {
 }
 function openMenuScores() { G.menuBoard = true; G.mode = 'scores'; G.modeT = 0; NET.tab = 0; INIT.newIdx = -1; Audio.S.tick(); if (netOn()) { flushPending(); NET.lastFetch = 0; refreshBoards(true); } }
 function closeMenuScores() { G.menuBoard = false; G.mode = 'title'; G.modeT = 0; INIT.newIdx = -1; Audio.S.tick(); }
-function drawScores(title = 'SWAMP CLUB — TOP 10') {
+function drawScores(title = 'LILY LAGOON — TOP 10') {
   const attract = G.mode === 'attract', tab = attract ? Math.floor(G.modeT / 2.3) % 3 : NET.tab, br = boardRows(tab), rows = br.rows;
   ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.72)'; ctx.fillRect(0, HUD, LW, TH);
   panel(HUD + 120, 760);
@@ -2378,7 +2381,7 @@ function drawScores(title = 'SWAMP CLUB — TOP 10') {
       const tw = ctx.measureText(t).width; ctx.globalAlpha *= 0.5; ctx.fillRect(175, y + 18, tw, 1.5);
       HANDLE_HITS.push({ x: 168, y: y - 30, w: Math.max(nw, tw) + 16, h: 52, handle: h });
     }
-    if (i === 0 && tab === 0) { ctx.globalAlpha = me ? ctx.globalAlpha : 1; ctx.font = `10px ${FONT}`; ctx.fillStyle = GOLD; ctx.textAlign = 'right'; ctx.fillText('KING OF THE SWAMP', LW - 70, y + 16); }
+    if (i === 0 && tab === 0) { ctx.globalAlpha = me ? ctx.globalAlpha : 1; ctx.font = `10px ${FONT}`; ctx.fillStyle = GOLD; ctx.textAlign = 'right'; ctx.fillText('CROWN OF THE LAGOON', LW - 70, y + 16); }
     ctx.globalAlpha = 1;
   });
   if (!rows.length) {
@@ -2388,7 +2391,7 @@ function drawScores(title = 'SWAMP CLUB — TOP 10') {
   ctx.font = `15px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#8a9678';
   if (G.mode === 'scores' && G.lastScore && rows.length) {
     let riv = null; for (let i = rows.length - 1; i >= 0; i--) if (rows[i][1] > G.lastScore) { riv = rows[i]; break; }
-    const t = riv ? `NEXT RIVAL: ${riv[0]}  ${fmt(riv[1])}` : 'NOBODY ABOVE YOU. KING OF THE SWAMP.';
+    const t = riv ? `NEXT RIVAL: ${riv[0]}  ${fmt(riv[1])}` : 'NOBODY ABOVE YOU. CROWN OF THE LAGOON.';
     ctx.fillStyle = PAPER; fitFont(ctx, t, 15, 500); ctx.fillText(t, LW / 2, HUD + 852);
   }
   if (G.mode === 'scores') { ctx.font = `11px ${FONT}`; ctx.fillStyle = '#5f6955'; const ht = (isTouch ? 'TAP A TAB TO SWITCH BOARDS' : 'LEFT / RIGHT SWITCHES BOARDS') + (HANDLE_HITS.length ? ' · TAP AN @HANDLE TO OPEN X' : ''); fitFont(ctx, ht, 11, 520); ctx.fillText(ht, LW / 2, HUD + 872); }
@@ -2429,7 +2432,7 @@ function drawInitials() {
 function drawBonus() {
   const b = G.bonus; if (!b) return; const k = b.t;
   ctx.save(); ctx.fillStyle = 'rgba(5,6,5,0.6)'; ctx.fillRect(0, HUD, LW, TH); panel(HUD + 300, 360);
-  ctx.textAlign = 'center'; graffiti(ctx, 'PULLED OUT', LW / 2, HUD + 360, 46, -0.04, DANGER, 1, 4, seeded(11));
+  ctx.textAlign = 'center'; graffiti(ctx, 'BACK TO THE LAGOON', LW / 2, HUD + 360, 46, -0.04, DANGER, 1, 4, seeded(11));
   ctx.font = `14px ${FONT}`; ctx.fillStyle = PAPER; ctx.fillText('LEVEL & GLOW RESET · LILIES RESET', LW / 2, HUD + 400);
   const rows = [[`FLIES CAUGHT THIS BALL`, G.ballJrok], [`CLOCK-INS × 25,000`, G.clockIns], [`BONUS MULTIPLIER`, b.x + 'X'], [`SWAMP FEE 2%`, '-' + fmt(b.fee)], [`TOTAL`, fmt(b.raw - b.fee)]];
   rows.forEach(([l, v], i) => { if (k < 0.3 + i * 0.35) return; const y = HUD + 450 + i * 40; ctx.font = `17px ${FONT}`; ctx.textAlign = 'left'; ctx.fillStyle = i === 4 ? LIME : i === 3 ? DANGER : '#fff'; ctx.fillText(l, 70, y); ctx.textAlign = 'right'; ctx.fillText(String(typeof v === 'number' ? fmt(v) : v), LW - 70, y); });
@@ -2573,7 +2576,7 @@ function zoneFor(x, y) {
 }
 function onPointerDown(x, y, id) {
   Audio.init();
-  if (y < 160 && x > LW - 90 && y > 120) { Audio.toggleMute(); return; }
+  if (y < 162 && y > 124 && x > 330 && x < 440) { Audio.toggleMute(); return; }
   if (G.mode === 'handle') { if (HUI.input) try { HUI.input.focus({ preventScroll: true }); } catch (e) {} return; }
   { const hh = handleHit(x, y); if (hh) { pendingLink = { h: hh, id }; return; } }
   if (G.mode === 'initials') { if (y > HUD + 570 && y < HUD + 660) { if (x < 215) initialsInput('left'); else if (x < 385) initialsInput('ok'); else initialsInput('right'); } return; }
@@ -2831,7 +2834,7 @@ function rivalUpdate() {
     callout('PASSED ' + rivalLabel(passed) + '!', nx ? 'NEXT: ' + rivalLabel(nx) + ' · ' + shortScore(nx[1]) : '#1 HIGH SCORE!', GOLD, 1.8);
     Audio.S.levelup(); burst(300, 40, GOLD, 14, 200);
     RIVAL.target = nx; RIVAL.top = !nx;
-    if (!nx) callout('#1 HIGH SCORE!', 'KING OF THE SWAMP', GOLD, 2.2);
+    if (!nx) callout('#1 HIGH SCORE!', 'CROWN OF THE LAGOON', GOLD, 2.2);
     return;
   }
   if (!RIVAL.target && !RIVAL.top) { RIVAL.target = rivalNext(G.score); RIVAL.top = !RIVAL.target && rows.some(r => r[1] <= G.score); }
@@ -2888,8 +2891,8 @@ function drawRivalHud() {
   else return;
   // slim pill along the bottom edge of the HUD panel (clear of the score, ball count and SOUND button)
   ctx.save(); ctx.font = `11px ${FONT}`; const w = Math.min(250, ctx.measureText(txt).width + 16);
-  const x = 164 + 10, y = 133;
-  ctx.fillStyle = 'rgba(5,6,5,0.9)'; ctx.fillRect(x, y, w, 16); ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x, y, w, 16);
+  const x = 262, y = 133;
+  ctx.fillStyle = 'rgba(20,10,4,0.9)'; ctx.beginPath(); ctx.roundRect(x, y, w, 16, 6); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x, y, w, 16);
   ctx.fillStyle = col; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; fitFont(ctx, txt, 11, w - 8); ctx.fillText(txt, x + w / 2, y + 8.5); ctx.restore();
 }
 function drawChallengeHud() {
@@ -2976,6 +2979,7 @@ launch = function (power, manual) {
 };
 
 function drawV6Centerpiece(t) {
+  if (KP_LAYOUT.lanes) return; // old center saucer art removed in the Krocco redesign
   const cx = 280, cy = 536 + HUD;
   const charge = clamp((G.jackpot - 250000) / 1500000, 0, 1);
   const pulse = 0.5 + 0.5 * Math.sin(t * (3.2 + charge * 4));
@@ -3100,6 +3104,7 @@ drawTable = function (dt) {
   drawV6Centerpiece(G.time);
   drawV6Atmosphere(dt || 1 / 60);
   drawV6CabinetLighting();
+  kpDrawFeatures();
 };
 
 const _drawHUDV5 = drawHUD;
@@ -3213,8 +3218,8 @@ function raidStart(shot) {
   RAID.on = true; RAID.t = RAID.dur; RAID.shot = SHOTS.includes(shot) ? shot : SHOTS[Math.floor(Math.random() * SHOTS.length)];
   RAID.value = RAID.start; RAID.sirenT = 0; RAID.flash = 1; RAID.shots = 0;
   RUN.raids++; G.stats.raids = (G.stats.raids || 0) + 1;
-  callout('SWAMP RAID HURRY-UP', 'SHOOT ' + SHOT_NAME[RAID.shot] + ' · ' + fmt(RAID.value), DANGER, 2.0);
-  Audio.S.siren(); dmdShow('SWAMP RAID', SHOT_NAME[RAID.shot], DANGER, 1.6);
+  callout('HERON HUNT HURRY-UP', 'SHOOT ' + SHOT_NAME[RAID.shot] + ' · ' + fmt(RAID.value), DANGER, 2.0);
+  Audio.S.siren(); dmdShow('HERON HUNT', SHOT_NAME[RAID.shot], DANGER, 1.6);
   dailyCheck();
   return true;
 }
@@ -3229,8 +3234,8 @@ function raidShot(shot) {
   G.score += v; RUN.raidsHit++; G.stats.raidsHit = (G.stats.raidsHit || 0) + 1;
   const [x, y] = SHOT_POS[shot];
   pop(x, y - 60, 'RAID +' + fmt(v), GOLD);
-  callout('SWAMP RAID CASHED', '+' + fmt(v), GOLD, 2.2); Audio.S.raidcash(); flash(GOLD, 0.45); shake(12); hitStop(24);
-  burst(x, y, GOLD, 30, 360); dmdShow('RAID CASHED', fmt(v), GOLD, 2.0);
+  callout('HERON HUNT CASHED', '+' + fmt(v), GOLD, 2.2); Audio.S.raidcash(); flash(GOLD, 0.45); shake(12); hitStop(24);
+  burst(x, y, GOLD, 30, 360); dmdShow('HERON HUNT CASHED', fmt(v), GOLD, 2.0);
   raidEnd(true, v);
   dailyCheck();
 }
@@ -3242,7 +3247,7 @@ function raidUpdate(dt) {
   RAID.t -= dt;
   RAID.value = raidValue();
   RAID.sirenT -= dt; if (RAID.sirenT <= 0) { Audio.S.siren(); RAID.sirenT = RAID.t < 5 ? 0.8 : 1.6; }
-  if (RAID.t <= 0) { raidEnd(false); callout('RAID OVER', 'THE SWAMP WENT QUIET', '#8a9678', 1.2); Audio.S.raidfail(); }
+  if (RAID.t <= 0) { raidEnd(false); callout('HUNT OVER', 'THE SWAMP WENT QUIET', '#8a9678', 1.2); Audio.S.raidfail(); }
 }
 
 // ---- 6. DMD
@@ -3264,7 +3269,7 @@ function dmdWatch() {
   const t = c.title || '';
   if (/^SUPER JACKPOT$/.test(t)) dmdShow('SUPER JACKPOT', c.sub, GOLD, 2.0);
   else if (/JACKPOT|CROWN SHOT/.test(c.sub || '') || /JACKPOT/.test(t)) dmdShow(t, c.sub, LIME, 1.6);
-  else if (/SWAMP CLUB MULTIBALL/.test(t)) dmdShow('MULTIBALL', 'SWAMP CLUB MULTIBALL', LIME, 2.0);
+  else if (/LILY LAGOON MULTIBALL/.test(t)) dmdShow('MULTIBALL', 'LILY LAGOON MULTIBALL', LIME, 2.0);
   else if (/^SKILL SHOT$/.test(t)) dmdShow('SKILL SHOT', c.sub, CYAN, 1.6);
   else if (/^SUPER SKILL SHOT$/.test(t)) dmdShow('SUPER SKILL', c.sub, GOLD, 2.0);
   else if (/^TILT!$/.test(t)) dmdShow('TILT', 'FLIPPERS DEAD', DANGER, 2.2);
@@ -3294,12 +3299,12 @@ function dmdDots(text, sub, color, ox, t) {
   }
   ctx.restore();
 }
-function drawDMD() {
+function drawDMD() { return; // KROCCO REDESIGN: events show on the wooden score sign instead
   if (!(G.mode === 'play' || G.mode === 'bonus' || G.mode === 'paused')) return;
   const X = 164, Wd = LW - X - 12;
   let title = '', sub = '', col = LIME;
   if (DMD.ev) { title = DMD.ev.title; sub = DMD.ev.sub; col = DMD.ev.color; }
-  else if (RAID.on && !G.acid) { title = 'SWAMP RAID ' + Math.ceil(RAID.t); sub = SHOT_NAME[RAID.shot] + ' ' + fmt(RAID.value); col = (Math.sin(G.time * 10) > 0) ? DANGER : GOLD; }
+  else if (RAID.on && !G.acid) { title = 'HERON HUNT ' + Math.ceil(RAID.t); sub = SHOT_NAME[RAID.shot] + ' ' + fmt(RAID.value); col = (Math.sin(G.time * 10) > 0) ? DANGER : GOLD; }
   else if (G.acid) { title = 'KROCCO WARP ' + Math.ceil(G.acid.t); sub = 'HOLD ON'; col = acidHue(0, 65); }
   else if (NUDGE.tilt) { title = 'TILT'; sub = ''; col = DANGER; }
   if (!title) return;
@@ -3342,15 +3347,15 @@ const RULE_LINES = [
   ['FLIPPERS', 'Left / Z left flipper, Right / "/" right flipper. On touch, tap the left or right half.'],
   ['PLUNGER', 'Hold SPACE / Down (or drag down on the right) to pull the spring, then release. A quick tap gives a medium launch. Roll through the lit K-R-O-C lane for a SKILL SHOT; hit THE WARP HOLE right after a plunge for a SUPER SKILL SHOT.'],
   ['NUDGE / TILT', 'Up / N / comma / period, or tap the upper sides. 2 warnings, then TILT kills the flippers.'],
-  ['LOCKS & MULTIBALL', 'Knock down K-R-O-C to light the lock. Lock at THE WARP HOLE or a ramp; 2 locks = SWAMP CLUB MULTIBALL. Ramps and orbits score jackpots.'],
-  ['MODES', 'SNAP SNAP x3 lights a Krocco mode at THE WARP HOLE. Finish all 5 for KING OF THE SWAMP.'],
+  ['LOCKS & MULTIBALL', 'Knock down K-R-O-C to light the lock. Lock at THE WARP HOLE or a ramp; 2 locks = LILY LAGOON MULTIBALL. Ramps and orbits score jackpots.'],
+  ['MODES', 'KROC KROC x3 lights a Krocco mode at THE WARP HOLE. Finish all 5 for CROWN OF THE LAGOON.'],
   ['KICKBACK', 'Lit on ball 1 and re-lit by completing K-R-O-C. Saves a ball from the left outlane once.'],
   ['SPINNER', 'The FIREFLY SPINNER sits in the left orbit. Faster shots spin it more for rapid points.'],
-  ['HURRY-UP', 'SWAMP RAID: a flashing shot holds a decaying jackpot for 15 seconds. Hit it before time runs out.'],
+  ['HURRY-UP', 'HERON HUNT: a flashing shot holds a decaying jackpot for 15 seconds. Hit it before time runs out.'],
   ['KROCCO WARP', 'Reach the score threshold to get WARPED to the 30-second trippy Krocco bonus world. Draining there never costs a ball.'],
   ['HOMIES', 'Pick your Krocco on the title screen (Left / Right). Each one has a perk.'],
   ['UPPER FLIPPER', 'The upper-right mini-flipper follows the right flipper. Smack the ball into the CROSS target on the upper left.'],
-  ['OVERDRIVE', 'Shots, combos, spinners, bumpers and cross-shots charge OVERDRIVE. At 100%, press Shift or E, or tap the meter, for 10s of 2x scoring plus your Krocco boost.'],
+  ['FULL MOON', 'Shots, combos, spinners, bumpers and cross-shots charge FULL MOON. At 100%, press Shift or E, or tap the meter, for 10s of 2x scoring plus your Krocco boost.'],
 ];
 const RULES_CLOSE = { x: 200, y: HUD + 800, w: 200, h: 52 };
 const TITLE_RULES_BTN = { x: 312, y: HUD + 546, w: 200, h: 50 };
@@ -3380,7 +3385,7 @@ const GOALS = [
   { id: 'acid2', text: 'REACH 2 KROCCO WARPS', goal: 2, get: () => RUN.acid },
   { id: 'combo4', text: 'HIT A 4X COMBO', goal: 4, get: () => RUN.maxCombo },
   { id: 'jrok150', text: 'COLLECT 150 FIREFLIES', goal: 150, get: () => Math.floor(RUN.jrok) },
-  { id: 'raid', text: 'CASH A SWAMP RAID', goal: 1, get: () => RUN.raidsHit },
+  { id: 'raid', text: 'CASH A HERON HUNT', goal: 1, get: () => RUN.raidsHit },
   { id: 'score15', text: 'SCORE 1,500,000+', goal: 1500000, get: () => RUN.score },
   { id: 'skill', text: 'LAND A SKILL SHOT', goal: 1, get: () => RUN.skill + RUN.superSkill },
   { id: 'kick', text: 'GET A KICKBACK SAVE', goal: 1, get: () => RUN.kickbacks },
@@ -3526,7 +3531,7 @@ function renderScoreCard() {
   x.strokeStyle = col; x.lineWidth = 3; x.strokeRect(34, 34, 1132, 607);
   if (IMG.wordmark) { const w = 520, h = w * IMG.wordmark.height / IMG.wordmark.width; x.drawImage(IMG.wordmark, 60, 44, w, Math.min(h, 150)); }
   x.fillStyle = LIME; x.font = '64px ' + FONT; x.textAlign = 'left'; x.fillText('PINBALL', 600, 140);
-  x.fillStyle = PAPER; x.font = '26px ' + BODY; x.fillText('ROUGH DAY. STILL CHILL.', 604, 180);
+  x.fillStyle = PAPER; x.font = '26px ' + BODY; x.fillText('MOON RISE. SWAMP CALM.', 604, 180);
   const art = IMG['cut' + crew] || IMG['p' + crew];
   x.save(); x.fillStyle = '#000'; x.fillRect(70, 220, 360, 360);
   if (art) x.drawImage(art, 70, 220, 360, 360);
@@ -3672,7 +3677,7 @@ function v3StartBall() {
   PLUNGE.downT = 0;
 }
 function v3Update(dt) {
-  spinnerUpdate(dt);
+  spinnerUpdate(dt); kpLogUpdate(dt);
   if (KICK.flash > 0) KICK.flash = Math.max(0, KICK.flash - dt * 2.5);
   if (KICK.cool > 0) KICK.cool -= dt;
   if (PLUNGE.release > 0) PLUNGE.release = Math.max(0, PLUNGE.release - dt * 6);
@@ -3743,7 +3748,7 @@ function odCharge(n) {
   if (before < 100 && OD.meter >= 100 && !OD.readyAnnounced) {
     OD.readyAnnounced = true;
     Audio.S.odcharge();
-    dmdShow('OVERDRIVE READY', 'SHIFT / E / TAP', GOLD, 1.4);
+    dmdShow('FULL MOON READY', 'SHIFT / E / TAP', GOLD, 1.4);
   }
 }
 function odBoost() { return OD.active && CREW.sel === 4 ? 2 : 1; }
@@ -3779,10 +3784,10 @@ function activateOverdrive() {
     '2X SCORING + WARP CHARGING',
     '2X SCORING + DOUBLE SPINNER & RAID',
   ];
-  callout('SWAMP OVERDRIVE', CHARS[who].nick + ' · ' + boosts[who], CHARS[who].color, 1.8);
-  charPop(who, 'SWAMP OVERDRIVE');
-  stickerCut(who, 'OVERDRIVE');
-  dmdShow('SWAMP OVERDRIVE', CHARS[who].nick, CHARS[who].color, 2.0);
+  callout('FULL MOON', CHARS[who].nick + ' · ' + boosts[who], CHARS[who].color, 1.8);
+  charPop(who, 'FULL MOON');
+  stickerCut(who, 'FULL MOON');
+  dmdShow('FULL MOON', CHARS[who].nick, CHARS[who].color, 2.0);
   Audio.S.overdrive();
   giStart('overdrive', '#b44cff', LIME, 10);
   camPunch(280, 420, 1.048);
@@ -3795,7 +3800,7 @@ function endOverdrive() {
   if (!OD.active) return;
   OD.active = false; OD.t = 0;
   Audio.S.odend();
-  dmdShow('OVERDRIVE END', 'METER RESET', '#8a9678', 1.1);
+  dmdShow('FULL MOON END', 'METER RESET', '#8a9678', 1.1);
   if (GI.kind === 'overdrive') { GI.kind = 'idle'; GI.dur = 0; }
 }
 
@@ -3825,9 +3830,9 @@ function v4Update(dt) {
     else if (t === 'FIREFLY JACKPOT' || t === 'CROWN SHOT') { camPunch(280, 500, 1.04); giStart('jackpot', CYAN, GOLD, 1.3); }
     else if (t === 'SUPER JACKPOT') { camPunch(SAUCER.x, SAUCER.y, 1.05); giStart('super', GOLD, CYAN, 1.6); }
     else if (t === 'WARPED INTO THE KROCCOVERSE') { camPunch(280, 480, 1.038); }
-    else if (t === 'SWAMP CLUB MULTIBALL' || t === 'KING OF THE SWAMP') giStart('multiball', LIME, CYAN, 2.2);
+    else if (t === 'LILY LAGOON MULTIBALL' || t === 'CROWN OF THE LAGOON') giStart('multiball', LIME, CYAN, 2.2);
     else if (t.indexOf('MODE') === 0 || t === 'SNAP!') giStart('mode', AMBER, LIME, 1.6);
-    else if (t.indexOf('SWAMP RAID') === 0) giStart('raid', DANGER, AMBER, 1.8);
+    else if (t.indexOf('HERON HUNT') === 0) giStart('raid', DANGER, AMBER, 1.8);
   }
   if (GI.kind !== 'overdrive' && GI.dur > 0) { GI.t += dt; if (GI.t >= GI.dur) { GI.kind = 'idle'; GI.dur = 0; } }
   else if (GI.kind === 'overdrive') GI.t += dt;
@@ -3981,7 +3986,7 @@ function drawBumperSkirts() {
 function drawChromePosts() {
   if (G.acid) return;
   const posts = [];
-  [150, 215, 280, 345, 410].forEach(x => { posts.push([x, 96]); posts.push([x, 140]); });
+  [292, 345, 399, 452, 500].forEach((x, i) => { const top = 146 + i * 13; posts.push([x, top]); posts.push([x, top + 52]); });
   [[100, 792], [100, 876], [164, 922], [460, 792], [460, 876], [396, 922]].forEach(p => posts.push(p));
   for (const [x, y] of posts) {
     const yy = y + HUD;
@@ -4046,7 +4051,7 @@ function drawOverdriveMeter() {
   ctx.strokeRect(r.x, r.y + HUD, r.w, r.h); ctx.shadowBlur = 0;
   ctx.font = '11px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = ready || OD.active ? '#050605' : PAPER;
-  const label = OD.active ? 'OVERDRIVE ' + Math.ceil(OD.t) : ready ? 'OVERDRIVE READY' : 'OVERDRIVE ' + Math.floor(OD.meter) + '%';
+  const label = OD.active ? 'FULL MOON ' + Math.ceil(OD.t) : ready ? 'FULL MOON READY' : 'FULL MOON ' + Math.floor(OD.meter) + '%';
   ctx.fillText(label, r.x + r.w / 2, r.y + HUD + r.h / 2 + 1);
   ctx.textBaseline = 'alphabetic';
   ctx.restore();
@@ -4176,8 +4181,8 @@ function v5StaticApron(x2, R) {
     graffiti(x2, txt, tx, ty - 7, 13, 0, mirror ? '#ffd6f6' : '#eaff8a', 1, 0, R, 90);
     x2.restore();
   };
-  apron([[64, 912], [188, 984], [188, 1100], [64, 1100]], 'ROUGH DAY', 124, 1030, false);
-  apron([[496, 912], [372, 984], [372, 1100], [496, 1100]], 'STILL CHILL', 436, 1030, true);
+  apron([[64, 912], [188, 984], [188, 1100], [64, 1100]], 'MOON RISE', 124, 1030, false);
+  apron([[496, 912], [372, 984], [372, 1100], [496, 1100]], 'SWAMP CALM', 436, 1030, true);
   x2.save(); x2.font = '9px ' + BODY; x2.fillStyle = 'rgba(217,210,182,0.6)'; x2.textAlign = 'center'; x2.fillText('@KEEPITKROCCO', 124, 1044); x2.fillText('@KEEPITKROCCO', 436, 1044); x2.restore();
 
   // cabinet side rails: brushed gunmetal with inner recessed wall + corner bolts
@@ -4492,7 +4497,7 @@ drawAcrylicRamps = function () {
     ctx.restore();
     ctx.restore();
   };
-  ramp(RAMP_L, LIME); ramp(RAMP_R, PINK);
+  ramp(RAMP_L, '#3fd0c9'); // right ramp removed: the lazy river is the only ramp
 };
 
 // ---- dynamic: ball save insert (kept between the flippers, clear of Overdrive)
@@ -4540,7 +4545,7 @@ drawOverdriveMeter = function () {
   ctx.restore();
   ctx.strokeStyle = ready ? GOLD : OD.active ? '#e2c2ff' : 'rgba(204,255,0,0.6)'; ctx.lineWidth = 1.4; v5RR(ctx, x, y, w, h, 5); ctx.stroke();
   ctx.font = '12px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const label = OD.active ? 'OVERDRIVE ' + Math.ceil(OD.t) : ready ? 'OVERDRIVE READY' : 'OVERDRIVE ' + Math.floor(OD.meter) + '%';
+  const label = OD.active ? 'FULL MOON ' + Math.ceil(OD.t) : ready ? 'FULL MOON READY' : 'FULL MOON ' + Math.floor(OD.meter) + '%';
   ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(label, x + w / 2, y + h / 2 + 1);
   ctx.fillStyle = '#ffffff'; ctx.fillText(label, x + w / 2, y + h / 2 + 1);
   ctx.textBaseline = 'alphabetic';
@@ -4696,8 +4701,473 @@ drawSmallBtn = function (r, label, primary) {
   ctx.restore();
 };
 
+// ====================================================================
+// KROCCO REDESIGN: its own swamp machine layout
+// ====================================================================
+const KP_LAYOUT = { river: null, log: { x: 292, y: 560, ang: 0, vel: 0, flash: 0, spins: 0, cool: 0 }, mouth: { open: 0, chomp: 0 }, upper: null };
+function kpSeg(ax, ay, bx, by, o = {}) {
+  const s = Object.assign({ type: 'seg', ax, ay, bx, by, r: 3, e: 0.45, f: 0.06, kind: 'wall', draw: 'rail', on: true, cool: 0 }, o);
+  const dx = bx - ax, dy = by - ay, L = Math.hypot(dx, dy); s.len = L; s.tx = dx / L; s.ty = dy / L;
+  if (o.blockSide) { let nx = -s.ty, ny = s.tx; const [px, py] = o.blockSide; if ((px - ax) * nx + (py - ay) * ny < 0) { nx = -nx; ny = -ny; } s.nx = nx; s.ny = ny; s.oneWay = true; }
+  T.segs.push(s); return s;
+}
+function kpPoly(pts, o) { const out = []; for (let i = 0; i < pts.length - 1; i++) out.push(kpSeg(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], o)); return out; }
+function kpNear(s, ax, ay, bx, by) { const e = 1.5; return (Math.abs(s.ax - ax) < e && Math.abs(s.ay - ay) < e && Math.abs(s.bx - bx) < e && Math.abs(s.by - by) < e) || (Math.abs(s.ax - bx) < e && Math.abs(s.ay - by) < e && Math.abs(s.bx - ax) < e && Math.abs(s.by - ay) < e); }
+function reshapeKrocco() {
+  // --- remove the mirrored right ramp (entrance funnel) : the right side becomes the croc mouth
+  for (const s of T.segs) {
+    if (kpNear(s, 392, 548, 392, 492) || kpNear(s, 442, 548, 442, 492) || kpNear(s, 392, 492, 417, 466) || kpNear(s, 417, 466, 442, 492)) s.on = false, s.draw = 'none', s.gone = true;
+    // top lane dividers move to a staggered KROCCO lane bank on the upper right
+    if (s.draw === 'post' && Math.abs(s.ay - 96) < 1 && Math.abs(s.by - 140) < 1) s.on = false, s.draw = 'none', s.gone = true;
+  }
+  T.segs = T.segs.filter(s => !s.gone);
+  // staggered lane bank: dividers between lanes, lanes step down to the right
+  KP_LAYOUT.lanes = [
+    { x: 318, top: 150, bot: 196 },
+    { x: 372, top: 162, bot: 208 },
+    { x: 426, top: 176, bot: 222 },
+    { x: 478, top: 192, bot: 238 },
+  ];
+  const dv = [292, 345, 399, 452, 500];
+  dv.forEach((x, i) => { const top = 146 + i * 13, bot = top + 52; kpSeg(x, top, x, bot, { r: 4, draw: 'reed' }); });
+  LANES.length = 0; KP_LAYOUT.lanes.forEach(l => LANES.push(l.x));
+
+  // --- lily-pad bumper cluster: four pads on the upper LEFT
+  const pads = [[150, 214], [236, 206], [146, 306], [234, 300]];
+  pads.forEach(([x, y], i) => { const b = T.bumpers[i]; if (b) { b.x = x; b.y = y; b.r = 25; } else T.bumpers.push(Object.assign({}, T.bumpers[0], { x, y, r: 25, idx: i })); });
+  T.bumpers.forEach((b, i) => b.idx = i);
+
+  // --- lazy river ramp: enters at the left ramp, floats up, drifts across the top and spills out by the right inlane
+  const river = [[143, 505], [138, 440], [122, 372], [104, 300], [100, 226], [118, 160], [164, 118], [236, 92], [320, 84], [404, 92], [470, 122], [508, 176], [520, 250], [516, 340], [508, 440], [500, 540], [494, 640], [488, 740], [484, 800]];
+  RAMP_L.length = 0; river.forEach(p => RAMP_L.push(p));
+  KP_LAYOUT.river = river;
+
+  // --- croc-mouth saucer on the right, mouth opens toward the lower left
+  SAUCER.x = 414; SAUCER.y = 470; SAUCER.r = 18;
+  SHOT_POS.saucer = [414, 520]; SHOT_POS.lramp = [143, 585]; SHOT_POS.rramp = [292, 610];
+  SHOT_NAME.lorbit = 'REED RUN'; SHOT_NAME.rorbit = 'MANGROVE RUN'; SHOT_NAME.lramp = 'LAZY RIVER'; SHOT_NAME.rramp = 'LOG ROLL'; SHOT_NAME.saucer = 'CROC MOUTH';
+
+  // --- KROC drop targets: a diagonal bank on the right wall facing the left flipper
+  T.drops.forEach((d, i) => { d.ax = d.bx = 522; });
+  // snap standups move to the left wall
+  T.punches.forEach(p => { p.ax = p.bx = 36; });
+
+  // --- upper flipper moves to the LEFT side, fires across at the lily pads and the river entrance
+  if (T.mini) {
+    const f = T.mini; f.side = 0; f.px = 92; f.py = 470; f.len = 46; f.r0 = 9; f.r1 = 5.5;
+    f.rest = 0.62; f.up = -0.5; f.a = f.rest; f.upperLeft = true;
+  }
+  KP_LAYOUT.upper = T.mini;
+  KP_LAYOUT.logSeg = kpSeg(252, 548, 334, 572, { r: 9, e: 0.55, kind: 'log', draw: 'none' });
+}
+
+function kpLogSensor(b, px, py) {
+  const L = KP_LAYOUT.log; if (!L || !KP_LAYOUT.lanes) return;
+  const d = Math.hypot(b.x - L.x, b.y - L.y);
+  if (d < 40 && L.cool <= 0 && Math.hypot(b.vx, b.vy) > 150) {
+    L.cool = 0.35; L.flash = 1; L.vel = Math.min(30, L.vel + 9 + Math.hypot(b.vx, b.vy) / 250); L.spins++;
+    Audio.S.spin(L.spins % 4);
+    addScore(15000 + Math.min(L.spins, 20) * 1000, L.x, L.y - 30, 'LOG ROLL');
+    shotMade('rramp', b);
+  }
+}
+function kpLogUpdate(dt) {
+  const L = KP_LAYOUT.log; if (!L) return;
+  L.ang += L.vel * dt; L.vel *= Math.pow(0.35, dt); if (L.cool > 0) L.cool -= dt; if (L.flash > 0) L.flash = Math.max(0, L.flash - dt * 3);
+}
+
+function kpCover(x, y, rx, ry) { // repaint the playfield art over leftovers of the old layout
+  if (!staticLayer) return;
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(x, y + HUD, rx, ry, 0, 0, Math.PI * 2); ctx.clip();
+  ctx.drawImage(staticLayer, 0, HUD, LW, TH);
+  ctx.restore();
+  // the static layer already contains the old art, so paint from the source image instead
+  if (IMG.playfield) {
+    ctx.save(); ctx.beginPath(); ctx.ellipse(x, y + HUD, rx * 0.82, ry * 0.82, 0, 0, Math.PI * 2); ctx.clip();
+    ctx.drawImage(IMG.playfield, 0, HUD, LW, TH);
+    ctx.fillStyle = 'rgba(6,2,14,0.16)'; ctx.fillRect(x - rx, y + HUD - ry, rx * 2, ry * 2);
+    ctx.restore();
+  }
+}
+function kpLabel(t, x, y, rot = 0, c = '#d9f7c8', s = 11) {
+  ctx.save(); ctx.translate(x, y + HUD); ctx.rotate(rot);
+  ctx.font = `${s + 1}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const tw = ctx.measureText(t).width;
+  ctx.fillStyle = 'rgba(6,22,18,0.86)'; ctx.beginPath(); ctx.roundRect(-tw / 2 - 7, -s * 0.85, tw + 14, s * 1.7, 6); ctx.fill();
+  ctx.strokeStyle = c; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.2; ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.fillStyle = c; ctx.fillText(t, 0, 0.5); ctx.restore();
+}
+function kpDrawMouth(t) {
+  const M = KP_LAYOUT.mouth, x = SAUCER.x, y = SAUCER.y + HUD;
+  const held = G.balls.some(b => b.state === 'held');
+  const lit = G.lockLit || G.modeLit || G.superLit;
+  const open = held ? 0.05 : 0.55 + 0.12 * Math.sin(t * 2.2) + (lit ? 0.2 : 0);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(2.35); // mouth faces down-left toward the flippers
+  if (lit && !headless) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(G.superLit ? GOLD : LIME, 0, 0, 70, 0.45 + 0.15 * Math.sin(t * 8)); ctx.restore(); }
+  // head
+  const hg = ctx.createRadialGradient(-8, -6, 4, 0, 0, 52);
+  hg.addColorStop(0, '#7fb35a'); hg.addColorStop(0.7, '#4d7f3c'); hg.addColorStop(1, '#2b4f28');
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.ellipse(-6, 0, 50, 38, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#1b3318'; ctx.lineWidth = 3; ctx.stroke();
+  // snout
+  ctx.fillStyle = '#5d9447'; ctx.beginPath(); ctx.ellipse(26, 0, 34, 24, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  // jaws
+  for (const sgn of [-1, 1]) {
+    ctx.save(); ctx.rotate(sgn * open * 0.55);
+    ctx.fillStyle = '#6aa650'; ctx.beginPath(); ctx.moveTo(4, 0); ctx.quadraticCurveTo(40, sgn * 4, 66, sgn * 9); ctx.quadraticCurveTo(40, sgn * 22, 2, sgn * 17); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#1b3318'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = '#f4f1dc';
+    for (let k = 0; k < 5; k++) { const tx = 14 + k * 10; ctx.beginPath(); ctx.moveTo(tx, sgn * 3); ctx.lineTo(tx + 4, sgn * 10); ctx.lineTo(tx + 8, sgn * 3); ctx.closePath(); ctx.fill(); }
+    ctx.restore();
+  }
+  // dark throat
+  ctx.fillStyle = held ? '#050202' : '#1a0708'; ctx.beginPath(); ctx.moveTo(6, 0); ctx.lineTo(62, -open * 16); ctx.lineTo(62, open * 16); ctx.closePath(); ctx.fill();
+  // eyes on top of the head
+  for (const ey of [-20, 20]) { ctx.fillStyle = '#d8e88a'; ctx.beginPath(); ctx.arc(-22, ey, 9, 0, 7); ctx.fill(); ctx.fillStyle = '#111'; ctx.beginPath(); ctx.ellipse(-20, ey, 2.5, 6, 0, 0, 7); ctx.fill(); }
+  ctx.restore();
+  const txt = G.superLit ? 'SUPER JACKPOT' : G.lockLit ? 'LOCK' : G.modeLit ? 'START MODE' : 'CROC MOUTH';
+  kpLabel(txt, x + 8, SAUCER.y + 58, 0, lit ? LIME : '#d9f7c8', 11);
+}
+function kpDrawLog(t) {
+  const L = KP_LAYOUT.log, x = L.x, y = L.y + HUD;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(0.28);
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.beginPath(); ctx.roundRect(-50, -12, 104, 32, 14); ctx.fill();
+  const g = ctx.createLinearGradient(0, -16, 0, 16);
+  g.addColorStop(0, '#a8743f'); g.addColorStop(0.5, '#7a4e26'); g.addColorStop(1, '#4a2c14');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(-52, -16, 104, 32, 15); ctx.fill();
+  ctx.strokeStyle = '#2e1a0b'; ctx.lineWidth = 2.5; ctx.stroke();
+  // rolling stripes
+  ctx.save(); ctx.beginPath(); ctx.roundRect(-52, -16, 104, 32, 15); ctx.clip();
+  ctx.strokeStyle = 'rgba(40,22,8,0.55)'; ctx.lineWidth = 3;
+  for (let k = -3; k <= 3; k++) { const sx = ((k * 26 + (L.ang * 14) % 26) ); ctx.beginPath(); ctx.moveTo(sx, -16); ctx.lineTo(sx + 8, 16); ctx.stroke(); }
+  ctx.restore();
+  // end rings
+  ctx.fillStyle = '#c9965a'; ctx.beginPath(); ctx.ellipse(50, 0, 6, 15, 0, 0, 7); ctx.fill(); ctx.strokeStyle = '#5a3518'; ctx.lineWidth = 1.5; ctx.stroke();
+  if (L.flash > 0 && !headless) { ctx.globalCompositeOperation = 'lighter'; glowAt(GOLD, 0, 0, 60, L.flash * 0.6); }
+  ctx.restore();
+  kpLabel('LOG ROLL', x, L.y + 34, 0, '#ffd98a', 10);
+}
+function kpDrawFeatures() {
+  if (G.acid || !KP_LAYOUT.lanes) return;
+  const t = G.time;
+  // hide leftovers of the old layout: center saucer + hex, old labels, old lane plates
+  kpCover(280, 556, 62, 50);
+  kpCover(470, 512, 30, 14);
+  kpCover(143, 566, 46, 16); kpCover(417, 566, 50, 16); kpCover(280, 385, 44, 15);
+  kpCover(55, 700, 16, 46); kpCover(505, 750, 16, 50);
+  [182, 247, 312, 377].forEach(x => kpCover(x, 165, 17, 17));
+  kpCover(452, 500, 34, 16);
+  kpDrawLog(t);
+  kpDrawMouth(t);
+  kpLabel('LAZY RIVER', 150, 566, 0, '#8ff0ea', 11);
+  kpLabel('LILY PADS', 192, 372, 0, '#d9f7c8', 10);
+  kpLabel('SNAP', 58, 690, -Math.PI / 2, '#ffd0a8', 10);
+  kpLabel('K R O C', 500, 740, -Math.PI / 2, '#d9f7c8', 10);
+}
+
+// ====================================================================
+// KROCCO REDESIGN: HUD as a carved swamp-wood sign, portrait on the right
+// ====================================================================
+function kpWoodPanel(x, y, w, h, r) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.roundRect(x + 2, y + 5, w, h, r); ctx.fill();
+  const g = ctx.createLinearGradient(x, y, x, y + h);
+  g.addColorStop(0, '#8a5a30'); g.addColorStop(0.12, '#6e4524'); g.addColorStop(0.5, '#5a371b'); g.addColorStop(1, '#3d2410');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip();
+  ctx.strokeStyle = 'rgba(40,20,8,0.35)'; ctx.lineWidth = 1.5;
+  for (let k = 0; k < 7; k++) { const yy = y + 8 + k * (h / 7); ctx.beginPath(); ctx.moveTo(x, yy); for (let xx = x; xx < x + w; xx += 24) ctx.lineTo(xx + 24, yy + Math.sin(xx * 0.05 + k) * 2.2); ctx.stroke(); }
+  ctx.restore();
+  ctx.strokeStyle = '#c9a15a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(x + 1.5, y + 1.5, w - 3, h - 3, r); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,230,170,0.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x + 5, y + 5, w - 10, h - 10, r - 3); ctx.stroke();
+  // pegs
+  ctx.fillStyle = '#e8c98a';
+  [[x + 12, y + 12], [x + w - 12, y + 12], [x + 12, y + h - 12], [x + w - 12, y + h - 12]].forEach(([px, py]) => { ctx.beginPath(); ctx.arc(px, py, 3, 0, 7); ctx.fill(); });
+  ctx.restore();
+}
+drawHUD = function () {
+  const t = G.time;
+  // deep water backbox
+  const bg = ctx.createLinearGradient(0, 0, 0, HUD);
+  bg.addColorStop(0, '#06201f'); bg.addColorStop(1, '#03110f');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, LW, HUD);
+  if (IMG.backglass) { ctx.save(); ctx.globalAlpha = 0.28; ctx.drawImage(IMG.backglass, 0, 0, LW, HUD); ctx.restore(); }
+  // wooden score sign on the left/centre
+  kpWoodPanel(10, 10, 424, 150, 16);
+  ctx.textBaseline = 'alphabetic';
+  const playing = G.mode === 'play' || G.mode === 'bonus' || G.mode === 'paused';
+  if (playing) {
+    ctx.textAlign = 'center';
+    const sc = fmt(G.score);
+    fitFont(ctx, sc, 62, 390); ctx.lineJoin = 'round';
+    ctx.lineWidth = 8; ctx.strokeStyle = '#1d0f05'; ctx.strokeText(sc, 222, 80);
+    const sg = ctx.createLinearGradient(0, 30, 0, 84); sg.addColorStop(0, '#fff7d6'); sg.addColorStop(0.55, '#ffd36b'); sg.addColorStop(1, '#f09a2a');
+    ctx.fillStyle = sg; ctx.fillText(sc, 222, 80);
+    // ball lily pads
+    for (let i = 0; i < G.ballsPerGame; i++) {
+      const px = 34 + i * 26, py = 32, on = i >= G.ballNum - 1;
+      ctx.fillStyle = on ? '#7ccf5a' : '#2d4a2a'; ctx.beginPath(); ctx.arc(px, py, 9, 0.45, Math.PI * 2 + 0.1); ctx.lineTo(px, py); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#1d0f05'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    ctx.textAlign = 'left'; ctx.font = `16px ${FONT}`; ctx.fillStyle = '#f6e7bf';
+    ctx.fillText(`BALL ${G.ballNum}/${G.ballsPerGame}${G.extra ? ' +' + G.extra : ''}`, 34 + G.ballsPerGame * 26 + 4, 38);
+    ctx.textAlign = 'right'; ctx.font = `16px ${FONT}`; ctx.fillStyle = G.level > 1 ? '#ffe08a' : '#f6e7bf';
+    ctx.fillText(`LEVEL ${G.level} · ${mult().toFixed(mult() % 1 ? 2 : 0).replace(/\.?0+$/, '')}X`, 414, 38);
+    // flies + status
+    ctx.textAlign = 'left';
+    if (IMG.rock) ctx.drawImage(IMG.rock, 26, 96, 22, 22);
+    ctx.font = `18px ${FONT}`; ctx.fillStyle = '#b9f26a'; ctx.fillText(`${fmt(G.jrok)} FLIES`, 52, 114);
+    let line = '', col = '#f6e7bf', bar = -1;
+    if (G.md) { line = `${CHARS[G.md.id].mode}  ${G.md.prog}/${G.md.goal}`; col = CHARS[G.md.id].color; bar = G.md.t / MODE_TIME[G.md.id]; }
+    else if (G.wizard) { line = `CROWN OF THE LAGOON ${Math.ceil(G.wizT)}`; col = GOLD; bar = G.wizT / 60; }
+    else if (G.multiball) { line = `FIREFLY JACKPOT ${fmt(G.jackpot * mult())}`; col = '#b9f26a'; }
+    else if (G.lockLit) { line = 'LOCK LIT: FEED THE CROC MOUTH'; col = '#b9f26a'; }
+    else if (G.modeLit) { line = `${CHARS[G.litChar].mode} LIT AT THE CROC MOUTH`; col = CHARS[G.litChar].color; }
+    else line = `JACKPOT POT ${fmt(G.jackpot)} · LOCKS ${G.locks}/2`;
+    ctx.textAlign = 'right'; fitFont(ctx, line, 15, 250); ctx.fillStyle = col; ctx.fillText(line, 414, 114);
+    if (bar >= 0) { ctx.fillStyle = 'rgba(20,10,4,0.7)'; ctx.fillRect(26, 124, 388, 7); ctx.fillStyle = col; ctx.fillRect(26, 124, 388 * clamp(bar, 0, 1), 7); }
+    else { ctx.textAlign = 'left'; ctx.font = `13px ${FONT}`; ctx.fillStyle = '#d8c59a'; ctx.fillText(G.pipes.gold || G.pipes.diamond ? `LILIES: ${G.pipes.gold ? 'GOLD 1.75X' : ''} ${G.pipes.diamond ? 'DIAMOND 2.5X' : ''}` : 'MOON RISE. SWAMP CALM.', 26, 140); }
+  } else {
+    ctx.textAlign = 'center';
+    ctx.font = `40px ${FONT}`; ctx.lineWidth = 7; ctx.lineJoin = 'round'; ctx.strokeStyle = '#1d0f05'; ctx.strokeText('KROCCO PINBALL', 222, 70);
+    ctx.fillStyle = '#ffd36b'; ctx.fillText('KROCCO PINBALL', 222, 70);
+    ctx.font = `20px ${FONT}`; ctx.fillStyle = '#f6e7bf'; ctx.fillText('BY OGBE', 222, 98);
+    ctx.font = `15px ${FONT}`; ctx.fillStyle = '#d8c59a'; ctx.fillText(G.lastScore ? `LAST SCORE ${fmt(G.lastScore)}` : `HIGH SCORE ${fmt(bestScore())}`, 222, 128);
+  }
+  // event overlay on the sign (replaces the dot-matrix panel)
+  let title = '', sub = '', col = LIME;
+  if (DMD.ev && playing) { title = DMD.ev.title; sub = DMD.ev.sub; col = DMD.ev.color; }
+  else if (RAID.on && !G.acid && playing) { title = 'HERON HUNT ' + Math.ceil(RAID.t); sub = SHOT_NAME[RAID.shot] + ' ' + fmt(RAID.value); col = GOLD; }
+  else if (G.acid && playing) { title = 'KROCCO WARP ' + Math.ceil(G.acid.t); sub = 'SWIRL WITH THE FIREFLIES'; col = '#ff9cf0'; }
+  else if (NUDGE.tilt && playing) { title = 'TILT'; col = DANGER; }
+  if (title) {
+    ctx.save(); ctx.fillStyle = 'rgba(6,20,16,0.94)'; ctx.beginPath(); ctx.roundRect(18, 18, 408, 134, 12); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fitFont(ctx, title, 40, 380); ctx.fillStyle = col; ctx.fillText(title, 222, sub ? 72 : 86);
+    if (sub) { fitFont(ctx, sub, 20, 380); ctx.fillStyle = '#f6e7bf'; ctx.fillText(sub, 222, 112); }
+    ctx.restore(); ctx.textBaseline = 'alphabetic';
+  }
+  // round lily-pad portrait on the right, with Ogbe's blue Krocco
+  const ci = hudPortrait();
+  const pcx = 516, pcy = 80, pr = 64;
+  ctx.save();
+  ctx.fillStyle = '#3f7f3a'; ctx.beginPath(); ctx.arc(pcx, pcy, pr + 6, 0.5, Math.PI * 2 + 0.15); ctx.lineTo(pcx, pcy); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#c9a15a'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.beginPath(); ctx.arc(pcx, pcy, pr, 0, Math.PI * 2); ctx.clip();
+  const pg = ctx.createRadialGradient(pcx, pcy - 10, 5, pcx, pcy, pr); pg.addColorStop(0, '#1d4a44'); pg.addColorStop(1, '#071d1a');
+  ctx.fillStyle = pg; ctx.fillRect(pcx - pr, pcy - pr, pr * 2, pr * 2);
+  const og = IMG.ogbe;
+  if (og) { const h = 118, w = h * og.width / og.height; ctx.drawImage(og, pcx - w / 2 + 4, pcy - h / 2 + 2 + Math.sin(t * 1.6) * 2, w, h); }
+  ctx.restore();
+  ctx.save(); ctx.font = `13px ${FONT}`; ctx.textAlign = 'center';
+  const nick = CHARS[ci].nick; const nw = ctx.measureText(nick).width + 16;
+  ctx.fillStyle = 'rgba(20,10,4,0.85)'; ctx.beginPath(); ctx.roundRect(pcx - nw / 2, 140, nw, 20, 8); ctx.fill();
+  ctx.strokeStyle = CHARS[ci].color; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = CHARS[ci].color; ctx.fillText(nick, pcx, 155);
+  ctx.restore();
+  // water line under the backbox
+  ctx.fillStyle = '#1f6f6a'; ctx.fillRect(0, HUD - 5, LW, 5);
+  ctx.fillStyle = 'rgba(160,240,230,0.5)'; ctx.fillRect(0, HUD - 5, LW, 1.5);
+  // sound toggle: small reed tag at the bottom of the sign
+  ctx.save(); ctx.font = `13px ${FONT}`; ctx.textAlign = 'center';
+  const lbl = Audio.muted ? 'MUTED' : (Audio.stats().state === 'running' || Audio.stats().state === 'none' ? 'SOUND' : 'TAP FOR SOUND');
+  const w = Math.max(58, ctx.measureText(lbl).width + 18), x0 = 434 - w;
+  ctx.fillStyle = 'rgba(20,10,4,0.85)'; ctx.beginPath(); ctx.roundRect(x0, 134, w, 20, 8); ctx.fill();
+  ctx.strokeStyle = Audio.muted ? DANGER : '#c9a15a'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = Audio.muted ? DANGER : '#f6e7bf'; ctx.fillText(lbl, x0 + w / 2, 149);
+  ctx.restore();
+};
+
+// ====================================================================
+// KROCCO REDESIGN: menu built around Ogbe's blue Krocco on a lily pad
+// ====================================================================
+Object.assign(PLAY_BTN, { x: 150, y: HUD + 690, w: 300, h: 70 });
+Object.assign(TITLE_HS_BTN, { x: 60, y: HUD + 778, w: 230, h: 54 });
+Object.assign(TITLE_RULES_BTN, { x: 310, y: HUD + 778, w: 230, h: 54 });
+const KP_CREW_Y = HUD + 548;
+crewSlot = function (i) { return { x: 36 + i * 107, y: KP_CREW_Y - 46, w: 100, h: 104 }; };
+function kpLilyPad(cx, cy, r, col, alpha = 1) {
+  ctx.save(); ctx.globalAlpha = alpha;
+  const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.1, cx, cy, r);
+  g.addColorStop(0, '#6fb85a'); g.addColorStop(0.7, '#3f8a42'); g.addColorStop(1, '#235c30');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, r, 0.42, Math.PI * 2 + 0.08); ctx.lineTo(cx, cy); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.strokeStyle = 'rgba(220,255,200,0.25)'; ctx.lineWidth = 1;
+  for (let k = 0; k < 7; k++) { const a = 0.7 + k * 0.8; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * r * 0.92, cy + Math.sin(a) * r * 0.92); ctx.stroke(); }
+  ctx.restore();
+}
+drawTitle = function () {
+  const t = G.time;
+  ctx.save();
+  if (IMG.backglass) ctx.drawImage(IMG.backglass, 0, HUD, LW, TH);
+  else { ctx.fillStyle = '#04120f'; ctx.fillRect(0, HUD, LW, TH); }
+  const vg = ctx.createLinearGradient(0, HUD, 0, HUD + TH);
+  vg.addColorStop(0, 'rgba(2,14,14,0.35)'); vg.addColorStop(0.5, 'rgba(2,12,12,0.55)'); vg.addColorStop(1, 'rgba(1,6,6,0.85)');
+  ctx.fillStyle = vg; ctx.fillRect(0, HUD, LW, TH);
+  // moon glow + big lily pad with Ogbe's Krocco
+  const bob = Math.sin(t * 1.5) * 5;
+  const cx = LW / 2, cy = HUD + 196 + bob;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt('#bfe9ff', cx, cy - 20, 230, 0.22); glowAt(CYAN, cx, cy, 170, 0.16); ctx.restore();
+  kpLilyPad(cx, cy + 92, 190, '#c9a15a', 0.95);
+  const og = IMG.ogbe;
+  if (og) {
+    const h = 290, w = h * og.width / og.height;
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 28; ctx.shadowOffsetY = 12;
+    ctx.drawImage(og, cx - w / 2, cy - h / 2, w, h); ctx.restore();
+  }
+  // title carved on a wooden sign under the pad
+  kpWoodPanel(50, HUD + 318, LW - 100, 150, 18);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.font = '84px ' + FONT; ctx.lineWidth = 12; ctx.strokeStyle = '#1d0f05'; ctx.strokeText('KROCCO', cx, HUD + 372);
+  const tg = ctx.createLinearGradient(0, HUD + 330, 0, HUD + 414); tg.addColorStop(0, '#fff7d6'); tg.addColorStop(0.55, '#ffd36b'); tg.addColorStop(1, '#f09a2a');
+  ctx.fillStyle = tg; ctx.fillText('KROCCO', cx, HUD + 372);
+  ctx.font = '40px ' + FONT; ctx.lineWidth = 8; ctx.strokeStyle = '#1d0f05'; ctx.strokeText('PINBALL   ·   BY OGBE', cx, HUD + 436);
+  ctx.fillStyle = '#b9f26a'; ctx.fillText('PINBALL   ·   BY OGBE', cx, HUD + 436);
+  ctx.textBaseline = 'alphabetic';
+  // crew picker: five lily pads
+  ctx.font = '18px ' + FONT; ctx.fillStyle = '#f6e7bf'; ctx.textAlign = 'center';
+  ctx.fillText(isTouch ? 'PICK YOUR KROCCO' : 'PICK YOUR KROCCO  ·  LEFT / RIGHT', cx, KP_CREW_Y - 58);
+  for (let i = 0; i < 5; i++) {
+    const s = crewSlot(i), px = s.x + s.w / 2, py = KP_CREW_Y, on = i === CREW.sel;
+    kpLilyPad(px, py, on ? 46 : 40, on ? '#ffe08a' : '#2f6b3a', on ? 1 : 0.8);
+    const img = IMG['cut' + i];
+    if (img) { const sz = on ? 84 : 70; ctx.save(); ctx.globalAlpha = on ? 1 : 0.75; ctx.drawImage(img, px - sz / 2, py - sz / 2 - 6 + (on ? Math.sin(t * 3) * 2 : 0), sz, sz); ctx.restore(); }
+    ctx.font = '15px ' + FONT; ctx.fillStyle = on ? '#ffe08a' : '#cfe3c0'; ctx.fillText(CHARS[i].nick, px, py + 62);
+  }
+  ctx.font = '15px ' + FONT; ctx.fillStyle = CHARS[CREW.sel].color;
+  ctx.fillText(CHARS[CREW.sel].nick + ' PERK: ' + PERKS[CREW.sel].short, cx, KP_CREW_Y + 92);
+  // play: big lily-green pebble
+  {
+    const r = PLAY_BTN, pulse = 0.55 + 0.45 * Math.sin(t * 3.2);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.roundRect(r.x + 3, r.y + 7, r.w, r.h, r.h / 2); ctx.fill();
+    const g = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h); g.addColorStop(0, '#b8f08a'); g.addColorStop(0.5, '#6cc24a'); g.addColorStop(1, '#2f7d36');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, r.h / 2); ctx.fill();
+    ctx.strokeStyle = '#f3e2b0'; ctx.lineWidth = 4; if (!headless) { ctx.shadowColor = '#9be36a'; ctx.shadowBlur = 14 + pulse * 14; }
+    ctx.stroke(); ctx.shadowBlur = 0;
+    ctx.font = '46px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 7; ctx.strokeStyle = '#14300f'; ctx.strokeText('PLAY', cx, r.y + r.h / 2 + 2);
+    ctx.fillStyle = '#fffbe6'; ctx.fillText('PLAY', cx, r.y + r.h / 2 + 2); ctx.textBaseline = 'alphabetic';
+  }
+  for (const [r, label] of [[TITLE_HS_BTN, 'HIGH SCORES'], [TITLE_RULES_BTN, 'HOW TO PLAY']]) {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.roundRect(r.x + 2, r.y + 5, r.w, r.h, 14); ctx.fill();
+    const g = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h); g.addColorStop(0, '#1d4a44'); g.addColorStop(1, '#0a2422');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 14); ctx.fill();
+    ctx.strokeStyle = '#c9a15a'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.font = '24px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ffe6a8'; ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1); ctx.textBaseline = 'alphabetic';
+  }
+  // daily challenge on a small wooden board
+  kpWoodPanel(30, HUD + 850, LW - 60, 150, 14);
+  ctx.save();
+  drawDailyPanel(HUD + 872, false);
+  ctx.restore();
+  if (CHAL.on) drawPill('CHALLENGE FROM ' + challengeBy() + ' · BEAT ' + fmt(CHAL.score), cx, HUD + 486, PINK, 480);
+  ctx.restore();
+};
+
+
+
+// ====================================================================
+// KROCCO REDESIGN: wooden panels, carved lettering, lane letters, lower-table labels, lagoon warp
+// ====================================================================
+panel = function (y, h) {
+  kpWoodPanel(30, y, LW - 60, h, 22);
+  ctx.save(); ctx.strokeStyle = 'rgba(63,208,201,0.55)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.roundRect(40, y + 10, LW - 80, h - 20, 16); ctx.stroke(); ctx.restore();
+};
+graffiti = function (x2, text, x, y, size, rot, color, alpha, drips, R, maxW = 540) {
+  x2.save(); x2.translate(x, y); x2.rotate(rot * 0.3); x2.globalAlpha = alpha;
+  x2.font = size + 'px ' + FONT; const mw = x2.measureText(text).width; if (mw > maxW) { size = Math.floor(size * maxW / mw); x2.font = size + 'px ' + FONT; }
+  x2.textAlign = 'center'; x2.textBaseline = 'middle'; x2.lineJoin = 'round';
+  x2.lineWidth = size * 0.2; x2.strokeStyle = '#1d0f05'; x2.strokeText(text, 0, size * 0.06);
+  x2.lineWidth = size * 0.1; x2.strokeStyle = '#c9a15a'; x2.strokeText(text, 0, 0);
+  x2.fillStyle = color === LIME ? '#ffe08a' : color; x2.fillText(text, 0, 0);
+  x2.restore();
+};
+// lane letters K R O C: keep them bright even when unlit, and redraw on top of any later art
+const kpDrawFeaturesBase = kpDrawFeatures;
+kpDrawFeatures = function () {
+  kpDrawFeaturesBase();
+  if (G.acid || !KP_LAYOUT.lanes) return;
+  LANES.forEach((x, i) => {
+    const cy = (KP_LAYOUT.lanes[i].top + KP_LAYOUT.lanes[i].bot) / 2 + 8 + HUD;
+    const lit = G.lanes[i];
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '17px ' + FONT;
+    ctx.lineWidth = 3; ctx.strokeStyle = '#1d0f05'; ctx.strokeText(LANE_LETTERS[i], x, cy + 1);
+    ctx.fillStyle = lit ? '#0c1a04' : '#fff3c4'; ctx.fillText(LANE_LETTERS[i], x, cy + 1);
+    ctx.restore();
+  });
+  // lower table: lagoon labels instead of the old lineup text
+  kpLabel('THE KROCCOS', 280, 760, 0, '#f6e7bf', 12);
+};
+// lagoon warp: a swirling moonlit vortex with orbiting lily pads, drawn under the warp hardware
+function kpWarpBackdrop() {
+  if (!kpWarpBackdrop.c) {
+    const c = document.createElement('canvas'); c.width = LW; c.height = TH; const g = c.getContext('2d');
+    const bg = g.createRadialGradient(300, 520, 20, 300, 520, 700);
+    bg.addColorStop(0, '#f4fbff'); bg.addColorStop(0.08, '#7fe3ff'); bg.addColorStop(0.25, '#3a4fd8'); bg.addColorStop(0.5, '#5b1f9e'); bg.addColorStop(0.78, '#1a0b3a'); bg.addColorStop(1, '#05030f');
+    g.fillStyle = bg; g.fillRect(0, 0, LW, TH);
+    // spiral arms
+    for (let arm = 0; arm < 6; arm++) {
+      g.beginPath();
+      for (let k = 0; k <= 160; k++) {
+        const a = arm * Math.PI / 3 + k * 0.045, r = 14 + k * 4.2;
+        const x = 300 + Math.cos(a) * r, y = 520 + Math.sin(a) * r * 1.15;
+        if (k) g.lineTo(x, y); else g.moveTo(x, y);
+      }
+      g.strokeStyle = ['rgba(255,140,230,0.55)', 'rgba(120,255,220,0.5)', 'rgba(255,220,120,0.5)'][arm % 3];
+      g.lineWidth = 10 - arm * 0.6; g.lineCap = 'round'; g.stroke();
+    }
+    // concentric ripple rings
+    for (let r = 60; r < 760; r += 70) { g.beginPath(); g.ellipse(300, 520, r, r * 1.15, 0, 0, Math.PI * 2); g.strokeStyle = 'rgba(200,240,255,' + (0.22 - r / 5000) + ')'; g.lineWidth = 2; g.stroke(); }
+    kpWarpBackdrop.c = c;
+  }
+  return kpWarpBackdrop.c;
+}
+const kpDrawAcidBase = drawAcid;
+drawAcid = function (dt) {
+  kpDrawAcidBase(dt);
+  // repaint the warp floor as a rotating lagoon vortex, keeping the hardware drawn above it
+  const A = G.acid; if (!A) return; const t = A.el;
+  ctx.save(); ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip();
+  ctx.globalCompositeOperation = 'source-over';
+  // darken the old mural, then lay the vortex over it with a slow spin
+  ctx.fillStyle = 'rgba(4,2,16,0.55)'; ctx.fillRect(0, HUD, LW, TH);
+  ctx.save(); ctx.translate(LW / 2, HUD + 520); ctx.rotate(t * 0.22); const z = 1.35 + 0.05 * Math.sin(t * 0.8); ctx.scale(z, z);
+  ctx.globalAlpha = 0.78; ctx.drawImage(kpWarpBackdrop(), -LW / 2, -520, LW, TH); ctx.restore();
+  // orbiting lily pads and fireflies
+  for (let i = 0; i < 7; i++) {
+    const a = t * (0.35 + i * 0.04) + i * 0.9, r = 150 + i * 42;
+    const x = LW / 2 + Math.cos(a) * r, y = HUD + 520 + Math.sin(a) * r * 1.1;
+    ctx.save(); ctx.globalAlpha = 0.55; ctx.translate(x, y); ctx.rotate(a);
+    ctx.fillStyle = i % 2 ? '#3f9a55' : '#2f7f6a'; ctx.beginPath(); ctx.arc(0, 0, 22 + (i % 3) * 5, 0.5, Math.PI * 2 + 0.1); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    const fx = LW / 2 + Math.cos(-a * 1.3 + i) * (r - 30), fy = HUD + 520 + Math.sin(-a * 1.3 + i) * (r - 30);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(i % 2 ? '#ffe680' : '#9fffe8', fx, fy, 16, 0.5 + 0.3 * Math.sin(t * 5 + i)); ctx.restore();
+  }
+  ctx.restore();
+  // redraw warp hardware so it stays readable above the vortex
+  kpRedrawWarpHardware(t);
+  drawFlippers();
+};
+function kpRedrawWarpHardware(t) {
+  ctx.save(); ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip(); ctx.lineCap = 'round';
+  for (const df of TA.deflectors) { ctx.strokeStyle = df.flash > 0.1 ? '#fff' : '#7fffe8'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(df.ax, df.ay + HUD); ctx.lineTo(df.bx, df.by + HUD); ctx.stroke(); }
+  for (const kk of TA.kickers) { ctx.strokeStyle = kk.flash > 0.1 ? '#fff' : '#ffb3f0'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(kk.ax, kk.ay + HUD); ctx.lineTo(kk.bx, kk.by + HUD); ctx.stroke(); }
+  for (const p of TA.posts) { ctx.fillStyle = p.flash > 0.1 ? '#fff' : '#d8ff8a'; ctx.beginPath(); ctx.arc(p.x, p.y + HUD, p.r, 0, 6.2832); ctx.fill(); ctx.fillStyle = '#0c0814'; ctx.beginPath(); ctx.arc(p.x, p.y + HUD, p.r * 0.45, 0, 6.2832); ctx.fill(); }
+  for (const b of TA.bumpers) {
+    const br = b.r + b.flash * 6;
+    ctx.save(); ctx.beginPath(); ctx.arc(b.x, b.y + HUD, br, 0, 6.2832); ctx.clip(); ctx.fillStyle = '#0a1a14'; ctx.fill();
+    const img = b.face < 0 ? IMG.ogbe : IMG['face' + (Math.floor(t / 3 + b.face) % 5)];
+    if (img) { const ar = img.height / img.width; ctx.drawImage(img, b.x - br, b.y + HUD - br * ar, br * 2, br * 2 * ar); }
+    ctx.restore();
+    ctx.strokeStyle = b.flash > 0.1 ? '#fff' : '#ffe08a'; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(b.x, b.y + HUD, br, 0, 6.2832); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // boot (after all feature blocks are initialised)
-buildTable(); buildAcid(); installMiniFlipper();
+buildTable(); buildAcid(); installMiniFlipper(); reshapeKrocco();
 HS = loadScores(); NET.pend = loadPending().length; CLOUD.pend = loadCloudPending().length; cloudKick();
 newGameState();
 Audio.startSynth();

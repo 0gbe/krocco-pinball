@@ -616,6 +616,59 @@ def('a_out', 'acid', 1, 0.95, (v, R) => { // WARP OUT: descending whoosh back to
   return [L, Rr];
 }, 0.3);
 
+
+// ---------------------------------------------------------------- KROCCO REDESIGN: lagoon voices replace the remaining street one-shots
+function woodTone(dst, t0, f, dur, amp) { modal(dst, t0, [[f, dur * 0.5, amp], [f * 2.41, dur * 0.25, amp * 0.45], [f * 3.9, dur * 0.12, amp * 0.2]]); }
+function reedNote(dst, t0, f, dur, amp) { // breathy reed / kalimba-like pluck
+  const o = Math.round(t0 * SR), n = Math.min(dst.length - o, Math.round(dur * SR)); let ph = 0;
+  for (let i = 0; i < n; i++) { const t = i / SR, k = i / n; ph += TAU * f / SR; const e = Math.min(1, t / 0.004) * Math.exp(-4.5 * k * dur * 2);
+    dst[o + i] += (Math.sin(ph) + 0.35 * Math.sin(2 * ph) + 0.12 * Math.sin(3 * ph)) * e * amp; }
+}
+def('flipper', 'main', 6, 0.8, (v, R) => { // wooden flipper knock + small water tick
+  const o = mk(0.16); woodTone(o, 0, 210 + (v % 3) * 18 + (v >= 3 ? 40 : 0), 0.12, 0.9); noiseBurst(o, 0, 0.012, 0.35, 2600, 0.8, 1, R, 0.004); bubble(o, 0.03, 700 + v * 40, 0.06, 0.18); return o;
+});
+def('launch', 'main', 4, 0.86, (v, R) => { // plunger: spring creak then a splash launch
+  const o = mk(0.55); woodTone(o, 0, 160, 0.1, 0.6); splash(o, 0.04, 0.4, 0.9, R, 2600 + v * 200); bubble(o, 0.12, 500, 0.12, 0.3); return o;
+});
+def('ramp', 'main', 3, 0.88, (v, R) => { // lazy river: flowing water whoosh with bubbles
+  const o = mk(0.7), bp = SVF();
+  for (let i = 0; i < o.length; i++) { const k = i / o.length; o[i] = bp(R() * 2 - 1, 700 + 1800 * Math.sin(Math.PI * k), 1.2, 1) * Math.sin(Math.PI * k) * 0.9; }
+  for (let b = 0; b < 5; b++) bubble(o, 0.08 + b * 0.1, 600 + R() * 900, 0.08, 0.25);
+  return o;
+});
+def('saucer', 'main', 3, 0.9, (v, R) => { // croc mouth chomp: jaw snap, gulp, bubbles
+  const o = mk(0.7); jawSnap(o, 0, 1, R); jawSnap(o, 0.09, 0.7, R); sub808(o, 0.12, 150, 60, 0.25, 0.6, 1.5);
+  for (let b = 0; b < 4; b++) bubble(o, 0.2 + b * 0.09, 300 + b * 120, 0.1, 0.35); return o;
+});
+def('horn', 'main', 2, 0.88, (v, R) => { // deep croc bellow instead of an airhorn
+  const o = mk(1.1); croak(o, 0, 70, 0.5, 1, R); croak(o, 0.5, 62, 0.55, 0.9, R); return o;
+});
+def('jackpot', 'main', 2, 0.95, (v, R) => { // firefly sparkle: rising reed arpeggio + bubbles
+  const o = mk(1.2); [62, 65, 69, 72, 74, 77, 81].forEach((m, i) => reedNote(o, i * 0.07, mtof(m), 0.5, 0.45));
+  for (let b = 0; b < 6; b++) bubble(o, 0.3 + b * 0.08, 900 + R() * 1200, 0.07, 0.2); croak(o, 0.6, 85, 0.4, 0.4, R); return o;
+});
+def('mode', 'main', 3, 0.92, (v, R) => { // mode start: frog chorus + reed chord
+  const o = mk(1.3); [57, 60, 64, 69].forEach((m, i) => reedNote(o, i * 0.05, mtof(m + v), 0.9, 0.35));
+  croak(o, 0.1, 110, 0.25, 0.6, R); croak(o, 0.4, 130, 0.22, 0.5, R); croak(o, 0.66, 100, 0.3, 0.6, R); return o;
+});
+def('start', 'main', 1, 0.92, (v, R) => { // game start: night swamp wakes up
+  const o = mk(1.6); splash(o, 0, 0.5, 0.7, R, 1800); croak(o, 0.3, 80, 0.45, 0.9, R); croak(o, 0.85, 95, 0.4, 0.7, R);
+  [69, 72, 76].forEach((m, i) => reedNote(o, 0.6 + i * 0.12, mtof(m), 0.5, 0.3)); return o;
+});
+def('gameover', 'main', 1, 0.92, (v, R) => { // slow sinking bubbles + low sad croak
+  const o = mk(1.8); for (let b = 0; b < 7; b++) bubble(o, b * 0.14, 800 - b * 80, 0.16, 0.4); croak(o, 1.0, 60, 0.7, 0.9, R); return o;
+});
+def('levelup', 'main', 2, 0.9, (v, R) => { const o = mk(0.9); [72, 76, 79, 84].forEach((m, i) => reedNote(o, i * 0.08, mtof(m + v), 0.4, 0.4)); return o; });
+def('spin', 'main', 4, 0.62, (v, R) => { const o = mk(0.14); woodTone(o, 0, 900 + v * 60, 0.05, 0.5); bubble(o, 0.01, 1400, 0.05, 0.25); return o; });
+def('siren', 'main', 2, 0.6, (v, R) => { // heron hunt: bird-like call instead of a siren
+  const o = mk(0.5); reedNote(o, 0, 880, 0.18, 0.5); reedNote(o, 0.2, 740, 0.25, 0.5); return o;
+});
+def('overdrive', 'main', 1, 0.92, (v, R) => { // full moon: swelling pad + croak
+  const o = mk(1.4); [50, 57, 62, 65, 69].forEach(m => reedNote(o, 0, mtof(m), 1.3, 0.3)); croak(o, 0.2, 75, 0.6, 0.7, R); return o;
+});
+def('skillshot', 'main', 2, 0.92, (v, R) => { const o = mk(0.9); splash(o, 0, 0.3, 0.6, R, 2400); [74, 77, 81, 86].forEach((m, i) => reedNote(o, 0.05 + i * 0.07, mtof(m), 0.4, 0.4)); return o; });
+def('ui', 'main', 2, 0.5, (v, R) => { const o = mk(0.12); bubble(o, 0, 900 + v * 200, 0.1, 0.7); return o; });
+
 // ---------------------------------------------------------------- public API
 function render(name, v) {
   const d = DEFS[name]; if (!d) throw new Error('no sound ' + name);
