@@ -4858,6 +4858,7 @@ function kpDrawFeatures() {
   kpCover(55, 700, 16, 46); kpCover(505, 750, 16, 50);
   [182, 247, 312, 377].forEach(x => kpCover(x, 165, 17, 17));
   kpCover(452, 500, 34, 16);
+  kpCover(372, 512, 40, 14);
   kpDrawLog(t);
   kpDrawMouth(t);
   kpLabel('LAZY RIVER', 150, 566, 0, '#8ff0ea', 11);
@@ -5165,6 +5166,239 @@ function kpRedrawWarpHardware(t) {
   }
   ctx.restore();
 }
+
+
+// ====================================================================
+// KROCCO UPDATE 3: collection-art Krocco mouth, goal-driven vortex bonus, warp cooldown, global board status
+// ====================================================================
+assetList.mouthClosed = 'assets/mouth_closed.webp';
+assetList.mouthOpen = 'assets/mouth_open.webp';
+(function kpLoadMouthArt() {
+  for (const k of ['mouthClosed', 'mouthOpen']) {
+    const data = window.KP_ASSETS && window.KP_ASSETS[k];
+    const im = new Image(); im.onload = () => { IMG[k] = im; };
+    im.onerror = () => { IMG[k] = null; };
+    im.src = data || assetList[k];
+  }
+})();
+kpDrawMouth = function (t) {
+  const x = SAUCER.x, y = SAUCER.y + HUD;
+  const held = G.balls.some(b => b.state === 'held');
+  const lit = G.lockLit || G.modeLit || G.superLit;
+  // chomp cycle: slow breathing open/close, snaps shut while holding the ball, then spits it out
+  let open = 0.5 + 0.5 * Math.sin(t * 2.4);
+  if (lit) open = 0.65 + 0.35 * Math.sin(t * 7);
+  if (held) { const hb = G.balls.find(b => b.state === 'held'); const k = hb ? hb.held / (hb.holdFor || 1) : 0; open = k < 0.55 ? 0.05 : Math.min(1, (k - 0.55) / 0.3); }
+  const closed = IMG.mouthClosed, opened = IMG.mouthOpen;
+  ctx.save();
+  if (lit && !headless) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt(G.superLit ? GOLD : LIME, x, y, 78, 0.45 + 0.15 * Math.sin(t * 8)); ctx.restore(); }
+  if (closed && opened) {
+    const w = 128, h = w * closed.height / closed.width;
+    ctx.save();
+    ctx.translate(x + 4, y - 2);
+    ctx.rotate(-0.35); // upright head, snout tilted slightly down toward the flippers
+    ctx.shadowColor = 'rgba(0,0,0,0.65)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
+    ctx.drawImage(closed, -w * 0.5, -h * 0.5, w, h);
+    ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    if (open > 0.02) { ctx.globalAlpha = Math.min(1, open * 1.6); ctx.drawImage(opened, -w * 0.5, -h * 0.5, w, h); }
+    ctx.restore();
+  }
+  ctx.restore();
+  const txt = G.superLit ? 'SUPER JACKPOT' : G.lockLit ? 'LOCK' : G.modeLit ? 'START MODE' : 'CROC MOUTH';
+  kpLabel(txt, x + 6, SAUCER.y + 66, 0, lit ? LIME : '#d9f7c8', 11);
+};
+
+// ---- warp cooldown: after warping back, the next warp needs fresh points AND a short cooldown
+const KP_WARP = { coolUntil: 0, floor: 0 };
+const kpTryAcidBase = tryAcid;
+tryAcid = function () {
+  if (!G.acid && (G.time < KP_WARP.coolUntil || G.score < KP_WARP.floor)) return;
+  return kpTryAcidBase();
+};
+const kpAcidExitBase = acidExit;
+acidExit = function () {
+  const A = G.acid;
+  if (A && !A.finaleDone) { A.finaleDone = true; A.finale = 2.6; A.t = 0; kpWarpFinale(A); return; }
+  const before = G.score;
+  kpAcidExitBase();
+  KP_WARP.coolUntil = G.time + 15;
+  KP_WARP.floor = Math.max(G.acidNext || 0, before + 250000);
+  if (G.acidNext < KP_WARP.floor) G.acidNext = KP_WARP.floor;
+};
+function kpWarpFinale(A) {
+  const total = Math.floor(G.score - A.start);
+  const goals = (A.goalFlies ? 1 : 0) + (A.goalWarp ? 1 : 0) + (A.goalLilies ? 1 : 0);
+  const bonus = goals * 750000 + (goals === 3 ? 2500000 : 0);
+  if (bonus) addScore(bonus);
+  A.finaleBonus = bonus; A.finaleGoals = goals; A.finaleTotal = Math.floor(G.score - A.start);
+  Audio.S.jackpot(); shake(14);
+  for (const b of G.balls) { b.vx *= 0.2; b.vy *= 0.2; }
+}
+
+// ---- bonus goals + vortex multiball
+const kpTryAcidStart = tryAcid;
+// wrap start by patching after creation in acidUpdate
+const kpAcidUpdateBase = acidUpdate;
+acidUpdate = function (dt) {
+  const A = G.acid;
+  if (A && A.finale != null) {
+    A.finale -= dt; A.el += dt;
+    if (A.finale <= 0) { A.finale = null; acidExit(); }
+    return;
+  }
+  if (A && !A.kpInit) {
+    A.kpInit = true; A.goalFlies = false; A.goalWarp = false; A.goalLilies = false;
+    A.lilySeq = 0; A.lilyFlash = 0; A.multiDone = false; A.combo = 0; A.comboT = 0;
+    A.flyGoal = 18;
+  }
+  kpAcidUpdateBase(dt);
+  const B = G.acid; if (!B) return;
+  // vortex multiball: two extra balls swirl in after 7 seconds
+  if (!B.multiDone && B.el > 7) {
+    B.multiDone = true;
+    for (let i = 0; i < 2; i++) {
+      const nb = makeBall(280 + (i ? 40 : -40), 640, (i ? 1 : -1) * 300, -1100);
+      nb.state = 'play'; G.balls.push(nb);
+    }
+    callout('VORTEX MULTIBALL', '3 BALLS IN THE KROCCOVERSE', '#ff9cf0', 2.0);
+    Audio.S.horn(); shake(10);
+  }
+  if (B.comboT > 0) { B.comboT -= dt; if (B.comboT <= 0) B.combo = 0; }
+  if (!B.goalFlies && (B.rainCaught || 0) >= B.flyGoal) { B.goalFlies = true; kpGoalDone('FIREFLIES COLLECTED'); }
+  if (!B.goalWarp && B.fully > 0) { B.goalWarp = true; kpGoalDone('WARP SPELLED'); }
+  if (!B.goalLilies && B.lilySeq >= 4) { B.goalLilies = true; kpGoalDone('LILY PADS IN ORDER'); }
+};
+function kpGoalDone(txt) {
+  const A = G.acid; if (!A) return;
+  const v = addScore(400000); callout('GOAL! ' + txt, '+' + fmt(v), LIME, 1.8); Audio.S.levelup(1); shake(8); flash(LIME, 0.25);
+}
+// lily sequence: bumpers in order 0,1,2,3 (the four side lilies), center eye resets nothing but scores
+const kpAcidContactBase = acidContact;
+acidContact = function (b, o, imp, nx, ny) {
+  const A = G.acid;
+  kpAcidContactBase(b, o, imp, nx, ny);
+  if (!A || o.kind !== 'acidbumper') return;
+  A.combo = (A.combo || 0) + 1; A.comboT = 2.2;
+  if (A.combo >= 3 && A.combo % 3 === 0) { const v = addScore(20000 * A.combo); pop(b.x, b.y - 30, 'COMBO x' + A.combo + ' +' + fmt(v), GOLD); if (A.combo % 6 === 0) Audio.S.bumper(2); }
+  const order = [0, 1, 2, 3];
+  if (o.face >= 0 && o.face === order[A.lilySeq || 0]) { A.lilySeq = (A.lilySeq || 0) + 1; A.lilyFlash = 1; }
+  // a rebound onto a different lily does not wipe the sequence; only the next numbered pad advances it
+};
+// remove extra vortex balls when leaving
+const kpExitCleanup = acidExit;
+acidExit = function () {
+  const wasFinale = G.acid && G.acid.finaleDone && G.acid.finale == null;
+  kpExitCleanup();
+  if (!G.acid && G.balls.length > 1) {
+    const keep = G.balls.find(b => b.state !== 'gone') || G.balls[0];
+    G.balls = [keep];
+  }
+};
+
+// goal panel + finale tally on top of the warp
+const kpDrawAcidTopBase = drawAcidTop;
+drawAcidTop = function (dt) {
+  kpDrawAcidTopBase(dt);
+  const A = G.acid; if (!A) return;
+  ctx.save();
+  const x = 14, y = HUD + 92, w = 250, h = 92;
+  ctx.fillStyle = 'rgba(8,4,24,0.72)'; ctx.beginPath(); ctx.roundRect(x, y, w, h, 12); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,224,138,0.7)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '13px ' + FONT;
+  const rows = [
+    ['FIREFLIES ' + Math.min(A.rainCaught || 0, A.flyGoal || 18) + '/' + (A.flyGoal || 18), A.goalFlies],
+    ['SPELL W A R P', A.goalWarp],
+    ['LILY PADS IN ORDER ' + Math.min(A.lilySeq || 0, 4) + '/4', A.goalLilies],
+  ];
+  rows.forEach(([txt, done], i) => {
+    const yy = y + 18 + i * 24;
+    ctx.fillStyle = done ? '#b9f26a' : '#f6e7bf';
+    ctx.fillText((done ? '✓ ' : '○ ') + txt, x + 12, yy);
+  });
+  ctx.textAlign = 'center';
+  ctx.font = '16px ' + FONT; ctx.fillStyle = '#ffe08a';
+  ctx.fillText('MULTIPLIER ' + (A.rainMult || 1).toFixed(1) + 'X', LW / 2, HUD + 100);
+  if (A.combo >= 3) { ctx.font = (22 + Math.min(10, A.combo)) + 'px ' + FONT; ctx.fillStyle = '#ff9cf0'; ctx.fillText('COMBO x' + A.combo, LW / 2, HUD + 128); }
+  if (A.finale != null) {
+    ctx.fillStyle = 'rgba(4,2,16,0.78)'; ctx.fillRect(0, HUD + 380, LW, 300);
+    ctx.font = '54px ' + FONT; ctx.fillStyle = '#ffe08a'; ctx.fillText(A.finaleGoals === 3 ? 'PERFECT VORTEX!' : 'VORTEX FINALE', LW / 2, HUD + 450);
+    ctx.font = '26px ' + FONT; ctx.fillStyle = '#f6e7bf'; ctx.fillText('GOALS ' + (A.finaleGoals || 0) + '/3' + (A.finaleBonus ? '   BONUS +' + fmt(A.finaleBonus) : ''), LW / 2, HUD + 505);
+    ctx.font = '44px ' + FONT; ctx.fillStyle = '#b9f26a'; ctx.fillText('+' + fmt(A.finaleTotal || 0), LW / 2, HUD + 565);
+    ctx.font = '20px ' + FONT; ctx.fillStyle = '#f6e7bf'; ctx.fillText('WARPING BACK TO THE SWAMP', LW / 2, HUD + 620);
+  }
+  ctx.restore();
+};
+
+// ---- global board: refresh from the shared store whenever the board opens; clear status text
+const kpOpenMenuScores = openMenuScores;
+openMenuScores = function () { kpOpenMenuScores(); if (cloudOn()) { CLOUD.t = 0; cloudFlush(); cloudRefresh(true); } };
+const kpGoScores = goScores;
+goScores = function () { kpGoScores(); if (cloudOn()) { CLOUD.t = 0; cloudFlush(); cloudRefresh(true); } };
+
+
+// ---- update 3b: the board is the shared global board; local list only when the device is offline
+boardRows = function (tab) {
+  const loc = e => [e[3] ? String(e[3]).toUpperCase() : e[0], e[1], false, e[3] || '', e[4] || ''];
+  const localRows = () => {
+    if (tab === 0) return { src: 'local', rows: HS.map(loc) };
+    const from = tab === 1 ? weekStartUTC() : dayStartUTC();
+    return { src: 'local', rows: HS.filter(e => e[2] >= from).map(loc) };
+  };
+  if (cloudOn()) {
+    if (CLOUD.entries) return { src: 'online', rows: cloudRows(tab) };
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (offline) return localRows();
+    if (CLOUD.ok === false) return { src: 'error', rows: [] };
+    return { src: 'loading', rows: [] };
+  }
+  return localRows();
+};
+const kpDrawScoresBase = drawScores;
+drawScores = function (title) {
+  kpDrawScoresBase(title);
+  if (!cloudCfg()) return;
+  const tab = G.mode === 'attract' ? Math.floor(G.modeT / 2.3) % 3 : NET.tab;
+  const br = boardRows(tab);
+  ctx.save();
+  ctx.fillStyle = '#0c140e'; ctx.fillRect(LW - 360, HUD + 232, 310, 24);
+  let txt, col;
+  if (br.src === 'online') { txt = 'GLOBAL BOARD · SHARED ONLINE'; col = LIME; }
+  else if (br.src === 'loading') { txt = 'LOADING GLOBAL SCORES…'; col = '#ffe08a'; }
+  else if (br.src === 'error') { txt = 'GLOBAL BOARD UNREACHABLE · RETRYING'; col = '#ffb36b'; }
+  else { txt = 'OFFLINE · SHOWING THIS DEVICE'; col = '#c9b48a'; }
+  if (CLOUD.pend) txt += ' · ' + CLOUD.pend + ' WAITING TO UPLOAD';
+  ctx.font = '13px ' + FONT; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = col;
+  ctx.fillText(txt, LW - 62, HUD + 250);
+  if ((br.src === 'error' || br.src === 'loading') && !br.rows.length) {
+    ctx.fillStyle = 'rgba(5,6,5,0.55)'; ctx.fillRect(40, HUD + 430, LW - 80, 90);
+    ctx.textAlign = 'center'; ctx.font = '20px ' + FONT; ctx.fillStyle = br.src === 'error' ? '#ffb36b' : '#ffe08a';
+    ctx.fillText(br.src === 'error' ? "COULDN'T REACH THE GLOBAL BOARD" : 'LOADING GLOBAL SCORES…', LW / 2, HUD + 470);
+    if (br.src === 'error') { ctx.font = '15px ' + FONT; ctx.fillStyle = '#f6e7bf'; ctx.fillText('RETRYING AUTOMATICALLY', LW / 2, HUD + 500); }
+  }
+  ctx.restore();
+};
+setInterval(() => { if (cloudOn() && CLOUD.ok === false && !CLOUD.fetching) { CLOUD.t = 0; cloudRefresh(true); } }, 6000);
+
+const kpDrawAcidTop3b = drawAcidTop;
+drawAcidTop = function (dt) {
+  kpDrawAcidTop3b(dt);
+  const A = G.acid; if (!A || !window.KP || !KP.TA) return;
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const o of KP.TA.bumpers) {
+    if (o.face == null || o.face < 0) continue;
+    const next = (A.lilySeq || 0) === o.face;
+    ctx.beginPath(); ctx.arc(o.x, o.y, 15, 0, 6.2832);
+    ctx.fillStyle = next ? 'rgba(255,224,138,0.92)' : 'rgba(8,4,24,0.62)'; ctx.fill();
+    ctx.font = '18px ' + FONT; ctx.fillStyle = next ? '#1a0d2e' : '#f6e7bf';
+    ctx.fillText(String(o.face + 1), o.x, o.y + 1);
+  }
+  ctx.restore();
+};
+
+
+const kpStartGame3b = startGame;
+startGame = function () { KP_WARP.coolUntil = 0; KP_WARP.floor = 0; return kpStartGame3b(); };
 
 // boot (after all feature blocks are initialised)
 buildTable(); buildAcid(); installMiniFlipper(); reshapeKrocco();
