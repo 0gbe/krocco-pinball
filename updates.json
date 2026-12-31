@@ -2,6 +2,15 @@
   "v": 1,
   "updates": [
     {
+      "id": "u7c-2026-12-31",
+      "date": "2026-12-31",
+      "title": "Table now stays in day mode — night mode removed.",
+      "bullets": [
+        "The main table stays bright and sunny for the whole game.",
+        "Tuned-table notes stay in the daytime key. Music still builds as you play."
+      ]
+    },
+    {
       "id": "u7b-2026-12-31",
       "date": "2026-12-31",
       "title": "High score saving fix + polish",

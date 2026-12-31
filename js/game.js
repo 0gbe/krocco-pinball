@@ -1794,7 +1794,7 @@ function unstick(b, why = '') {
   b.lastKick = G.time; b.hist.length = 0; b.longHist.length = 0; b.stuckT = 0;
   if (b.kicks >= 3) { teleport(b); return; }
   b.vx = rand(-420, 420) + (b.x < 280 ? 200 : -200); b.vy = -rand(900, 1300);
-  shake(8); burst(b.x, b.y, LIME, 16); callout('MOON RISE. SWAMP CALM.', 'BALL KICKED LOOSE', LIME, 1.2);
+  shake(8); burst(b.x, b.y, LIME, 16); callout('SUNNY DAY. SWAMP CALM.', 'BALL KICKED LOOSE', LIME, 1.2);
 }
 function teleport(b) {
   G.stats.teleports++;
@@ -2349,7 +2349,7 @@ function drawHUD() {
     ctx.textAlign = 'left'; fitFont(ctx, line, 13, Wd - 20, UI_FONT); ctx.font = '800 ' + ctx.font; ctx.fillStyle = col; ctx.fillText(line, X + 10, 116);
     if (bar >= 0) { ctx.fillStyle = '#1a1d17'; ctx.fillRect(X + 10, 124, Wd - 20, 8); ctx.fillStyle = col; ctx.fillRect(X + 10, 124, (Wd - 20) * clamp(bar, 0, 1), 8); }
     else if (RIVAL.target || RIVAL.top) { /* rival pill occupies bottom-left; SOUND button occupies bottom-right */ }
-    else { ctx.font = `11px ${BODY}`; ctx.fillStyle = '#8a9678'; ctx.fillText(G.pipes.gold || G.pipes.diamond ? `LILIES: ${G.pipes.gold ? 'GOLD 1.75×' : ''} ${G.pipes.diamond ? 'DIAMOND 2.5×' : ''}` : 'MOON RISE. SWAMP CALM.', X + 10, 140); }
+    else { ctx.font = `11px ${BODY}`; ctx.fillStyle = '#8a9678'; ctx.fillText(G.pipes.gold || G.pipes.diamond ? `LILIES: ${G.pipes.gold ? 'GOLD 1.75×' : ''} ${G.pipes.diamond ? 'DIAMOND 2.5×' : ''}` : 'SUNNY DAY. SWAMP CALM.', X + 10, 140); }
   } else {
     ctx.font = `26px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = LIME; ctx.fillText('KROCCO PINBALL', X + Wd / 2, 58);
     { const t2 = G.mode === 'initials' ? 'PUT YOUR NAME IN THE SWAMP' : 'THE SWAMP IS OPEN'; fitFont(ctx, t2, 15, Wd - 20); ctx.fillStyle = PAPER; ctx.fillText(t2, X + Wd / 2, 88); }
@@ -3583,7 +3583,7 @@ function renderScoreCard() {
   x.strokeStyle = col; x.lineWidth = 3; x.strokeRect(34, 34, 1132, 607);
   if (IMG.wordmark) { const w = 520, h = w * IMG.wordmark.height / IMG.wordmark.width; x.drawImage(IMG.wordmark, 60, 44, w, Math.min(h, 150)); }
   x.fillStyle = LIME; x.font = '64px ' + FONT; x.textAlign = 'left'; x.fillText('PINBALL', 600, 140);
-  x.fillStyle = PAPER; x.font = '26px ' + BODY; x.fillText('MOON RISE. SWAMP CALM.', 604, 180);
+  x.fillStyle = PAPER; x.font = '26px ' + BODY; x.fillText('SUNNY DAY. SWAMP CALM.', 604, 180);
   const art = IMG['cut' + crew] || IMG['p' + crew];
   x.save(); x.fillStyle = '#000'; x.fillRect(70, 220, 360, 360);
   if (art) x.drawImage(art, 70, 220, 360, 360);
@@ -4233,7 +4233,7 @@ function v5StaticApron(x2, R) {
     graffiti(x2, txt, tx, ty - 7, 13, 0, mirror ? '#ffd6f6' : '#eaff8a', 1, 0, R, 90);
     x2.restore();
   };
-  apron([[64, 912], [188, 984], [188, 1100], [64, 1100]], 'MOON RISE', 124, 1030, false);
+  apron([[64, 912], [188, 984], [188, 1100], [64, 1100]], 'SUNNY DAY', 124, 1030, false);
   apron([[496, 912], [372, 984], [372, 1100], [496, 1100]], 'SWAMP CALM', 436, 1030, true);
   x2.save(); x2.font = '9px ' + BODY; x2.fillStyle = 'rgba(217,210,182,0.6)'; x2.textAlign = 'center'; x2.fillText('@KEEPITKROCCO', 124, 1044); x2.fillText('@KEEPITKROCCO', 436, 1044); x2.restore();
 
@@ -4991,7 +4991,7 @@ drawHUD = function () {
     else line = `JACKPOT POT ${fmt(G.jackpot)} · LOCKS ${G.locks}/2`;
     ctx.textAlign = 'right'; fitFont(ctx, line, 15, 250); ctx.fillStyle = col; ctx.fillText(line, 414, 114);
     if (bar >= 0) { ctx.fillStyle = 'rgba(20,10,4,0.7)'; ctx.fillRect(26, 124, 388, 7); ctx.fillStyle = col; ctx.fillRect(26, 124, 388 * clamp(bar, 0, 1), 7); }
-    else { ctx.textAlign = 'left'; ctx.font = `13px ${FONT}`; ctx.fillStyle = '#d8c59a'; ctx.fillText(G.pipes.gold || G.pipes.diamond ? `LILIES: ${G.pipes.gold ? 'GOLD 1.75X' : ''} ${G.pipes.diamond ? 'DIAMOND 2.5X' : ''}` : 'MOON RISE. SWAMP CALM.', 26, 140); }
+    else { ctx.textAlign = 'left'; ctx.font = `13px ${FONT}`; ctx.fillStyle = '#d8c59a'; ctx.fillText(G.pipes.gold || G.pipes.diamond ? `LILIES: ${G.pipes.gold ? 'GOLD 1.75X' : ''} ${G.pipes.diamond ? 'DIAMOND 2.5X' : ''}` : 'SUNNY DAY. SWAMP CALM.', 26, 140); }
   } else {
     ctx.textAlign = 'center';
     ctx.font = `40px ${FONT}`; ctx.lineWidth = 7; ctx.lineJoin = 'round'; ctx.strokeStyle = '#1d0f05'; ctx.strokeText('KROCCO PINBALL', 222, 70);
@@ -5696,63 +5696,36 @@ function kp4MouthMood(dt) {
   KP4.yawn = KP4.idleT > 4.5 ? Math.min(1, KP4.yawn + dt) : Math.max(0, KP4.yawn - dt * 2);
 }
 
-// ---- C. day to night ---------------------------------------------------
-function kp4NightAmount() {
+// ---- C. always daytime: warm daylight sparkles; music still builds with play ----
+function kp4MusicIntensity() {
   const byBall = clamp((G.ballNum - 1) / Math.max(1, G.ballsPerGame - 1), 0, 1);
-  const byScore = clamp(G.score / 6000000, 0, 1);
-  return clamp(byBall * 0.45 + byScore * 0.7, 0, 1);
+  const byScore = clamp(G.score / 3500000, 0, 1);
+  return clamp(byBall * 0.4 + byScore * 0.85, 0, 1);
 }
 const KP4_FLIES = [];
-function kp4DrawNight() {
+function kp4DrawDaylight() {
   if (G.acid || (G.mode !== 'play' && G.mode !== 'paused' && G.mode !== 'bonus')) return;
-  const n = kp4NightAmount();
-  if (n < 0.02) return;
   ctx.save();
   ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip();
-  // sunset -> dusk -> moon color grade
-  const sunset = Math.max(0, 1 - Math.abs(n - 0.28) / 0.28);
-  ctx.globalCompositeOperation = 'multiply';
-  ctx.fillStyle = 'rgba(' + Math.round(255 - n * 90) + ',' + Math.round(210 - n * 70) + ',' + Math.round(170 - n * 40) + ',' + (0.18 + n * 0.28) + ')';
+  // Keep the warm sunlight tint that the table has at the start of a game.
+  ctx.fillStyle = 'rgba(255,115,38,0.14)';
   ctx.fillRect(0, HUD, LW, TH);
-  ctx.globalCompositeOperation = 'source-over';
-  if (sunset > 0) {
-    const g = ctx.createLinearGradient(0, HUD, 0, HUD + TH);
-    g.addColorStop(0, 'rgba(255,140,60,' + (0.16 * sunset) + ')');
-    g.addColorStop(1, 'rgba(80,30,40,' + (0.08 * sunset) + ')');
-    ctx.fillStyle = g; ctx.fillRect(0, HUD, LW, TH);
-  }
-  if (n > 0.45) {
-    const moon = (n - 0.45) / 0.55;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    glowAt('#dce8ff', 470, HUD + 150, 90 + moon * 40, 0.18 + moon * 0.28);
-    ctx.restore();
-    ctx.fillStyle = 'rgba(226,236,255,' + (0.55 * moon) + ')';
-    ctx.beginPath(); ctx.arc(486, HUD + 128, 22, 0, 6.2832); ctx.fill();
-    ctx.fillStyle = 'rgba(8,16,28,' + (0.35 * moon) + ')';
-    ctx.beginPath(); ctx.arc(496, HUD + 122, 18, 0, 6.2832); ctx.fill();
-  }
-  if (!KP4.lowPower) {
-    const fogN = n > 0.35 ? 3 : 1;
-    for (let i = 0; i < fogN; i++) {
-      const fx = 80 + ((G.time * (8 + i * 3) + i * 180) % 520);
-      const fy = HUD + 280 + i * 220;
-      ctx.fillStyle = 'rgba(190,210,200,' + (0.035 + n * 0.05) + ')';
-      ctx.beginPath(); ctx.ellipse(fx, fy, 150, 36, 0, 0, 6.2832); ctx.fill();
-    }
-    const flies = Math.round(4 + n * 10);
-    while (KP4_FLIES.length < flies) KP4_FLIES.push({ x: rand(40, 560), y: rand(80, 1000), p: rand(0, 6.28), s: rand(0.4, 1.1) });
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < flies; i++) {
-      const f = KP4_FLIES[i];
-      const x = f.x + Math.sin(G.time * f.s + f.p) * 18;
-      const y = f.y + Math.cos(G.time * f.s * 0.7 + f.p) * 12;
-      glowAt('#ffe680', x, y + HUD, 8, 0.25 + n * 0.45);
-    }
+  // Subtle golden sunlit sparkles (capped & lightweight)
+  const n = kp4MusicIntensity();
+  const flies = KP4.lowPower ? 3 + Math.round(n * 2) : 6 + Math.round(n * 6);
+  while (KP4_FLIES.length < flies) KP4_FLIES.push({ x: rand(40, 560), y: rand(80, 1000), p: rand(0, 6.28), s: rand(0.4, 1.1) });
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < flies; i++) {
+    const f = KP4_FLIES[i];
+    const x = f.x + Math.sin(G.time * f.s + f.p) * 16;
+    const y = f.y + Math.cos(G.time * f.s * 0.7 + f.p) * 10;
+    const tw = 0.5 + 0.5 * Math.sin(G.time * 1.7 + f.p);
+    glowAt('#ffe680', x, y + HUD, 7, 0.15 + tw * 0.3);
   }
   ctx.restore();
 }
 
-// music layers: extra percussion and bass, faded in with night intensity
+// music layers: extra percussion and bass, faded in as the game progresses
 function kp4StartLayers() {
   if (KP4.layers || headless) return;
   const AC = window.AudioContext || window.webkitAudioContext;
@@ -5801,7 +5774,7 @@ function kp4UpdateLayers() {
     if (KP4.layers) { try { KP4.layers.perc.gain.value = 0; KP4.layers.bass.gain.value = 0; } catch (e) {} }
     return;
   }
-  const n = G.mode === 'play' ? kp4NightAmount() : 0;
+  const n = G.mode === 'play' ? kp4MusicIntensity() : 0;
   const muted = Audio.stats && Audio.stats().masterGain === 0;
   const perc = muted ? 0 : (n > 0.28 ? (n - 0.28) * 0.16 : 0);
   const bass = muted ? 0 : (n > 0.55 ? (n - 0.55) * 0.22 : 0);
@@ -6182,7 +6155,7 @@ render = function (dt) {
   kp4MouthMood(dt);
   kp4FlipperInput(dt);
   kp4RenderBase(dt);
-  kp4DrawNight();
+  kp4DrawDaylight();
   kp4DrawVoiceToggle();
   if (G.mode === 'scores' && !G.menuBoard && G.lastScore > 0) drawCardButton();
   kp4UpdateLayers();
@@ -6591,53 +6564,6 @@ function kp5WorldMusic() {
   if (w === 2) { try { n.water.o.frequency.setTargetAtTime(98, c.currentTime, 0.4); } catch (e) {} }
 }
 
-// stronger night
-kp4NightAmount = function () {
-  const byBall = clamp((G.ballNum - 1) / Math.max(1, G.ballsPerGame - 1), 0, 1);
-  const byScore = clamp(G.score / 3500000, 0, 1);
-  return clamp(byBall * 0.4 + byScore * 0.85, 0, 1);
-};
-const kp5NightBase = kp4DrawNight;
-kp4DrawNight = function () {
-  if (G.acid || (G.mode !== 'play' && G.mode !== 'paused' && G.mode !== 'bonus')) return;
-  const n = kp4NightAmount();
-  ctx.save();
-  ctx.beginPath(); ctx.rect(0, HUD, LW, TH); ctx.clip();
-  // stronger grade
-  ctx.globalCompositeOperation = 'multiply';
-  const r = Math.round(255 - n * 150), g = Math.round(220 - n * 120), b = Math.round(180 - n * 40);
-  ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + (0.22 + n * 0.42) + ')';
-  ctx.fillRect(0, HUD, LW, TH);
-  ctx.globalCompositeOperation = 'source-over';
-  if (n < 0.55) {
-    ctx.fillStyle = 'rgba(255,120,40,' + (0.16 * (1 - n)) + ')';
-    ctx.fillRect(0, HUD, LW, TH);
-  } else {
-    ctx.fillStyle = 'rgba(10,18,48,' + (0.18 + (n - 0.55) * 0.35) + ')';
-    ctx.fillRect(0, HUD, LW, TH);
-  }
-  // moon rises from below the top edge
-  const rise = clamp((n - 0.15) / 0.75, 0, 1);
-  const mx = 455, my = HUD + 250 - rise * 150;
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  glowAt('#e7f0ff', mx, my, 70 + rise * 50, 0.25 + rise * 0.45);
-  ctx.restore();
-  ctx.fillStyle = 'rgba(236,242,255,' + (0.55 + rise * 0.4) + ')';
-  ctx.beginPath(); ctx.arc(mx, my, 26 + rise * 8, 0, 6.2832); ctx.fill();
-  ctx.fillStyle = 'rgba(12,22,40,0.55)';
-  ctx.beginPath(); ctx.arc(mx + 12, my - 6, 22 + rise * 6, 0, 6.2832); ctx.fill();
-  const flies = KP4.lowPower ? Math.round(3 + n * 4) : Math.round(6 + n * 22);
-  while (KP4_FLIES.length < flies) KP4_FLIES.push({ x: rand(40, 560), y: rand(80, 1000), p: rand(0, 6.28), s: rand(0.4, 1.1) });
-  ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < flies; i++) {
-    const f = KP4_FLIES[i];
-    const x = f.x + Math.sin(G.time * f.s + f.p) * 18;
-    const y = f.y + Math.cos(G.time * f.s * 0.7 + f.p) * 12;
-    glowAt('#ffe680', x, y + HUD, 10, 0.35 + n * 0.55);
-  }
-  ctx.restore();
-};
-
 // ---- H. holder wizard ----
 function kp5PlayerArt() {
   const pic = KP4.cardPic;
@@ -6806,8 +6732,6 @@ const KP6 = {
   // 4. Offscreen caches
   hudCache: null,
   hudCacheKey: '',
-  nightCache: null,
-  nightCacheStep: -1,
   // 5. Lit shot feedback
   shotPop: { text: '', col: '#b9f26a', t: 0, x: 300, y: 500 },
 };
@@ -6826,7 +6750,6 @@ const KP6_LEGACY_IDS = new Set([
 // ====================================================================
 const KP6_SCALES = {
   day:    { name: 'C MAJOR PENTATONIC', root: 60, notes: [0, 2, 4, 7, 9, 12, 14, 16, 19] },
-  night:  { name: 'D DORIAN',           root: 62, notes: [0, 2, 3, 5, 7, 9, 10, 12, 14] },
   vortex: { name: 'F# MINOR PENTATONIC',root: 66, notes: [0, 3, 5, 7, 10, 12, 15, 17] },
   gold:   { name: 'G MIXOLYDIAN',       root: 67, notes: [0, 2, 4, 7, 9, 10, 12, 14] },
   water:  { name: 'E LYDIAN',           root: 64, notes: [0, 2, 4, 6, 7, 11, 12, 14] },
@@ -6839,7 +6762,7 @@ function kp6CurrentScale() {
     const w = G.acid.world || 0;
     return w === 1 ? KP6_SCALES.gold : w === 2 ? KP6_SCALES.water : KP6_SCALES.vortex;
   }
-  return kp4NightAmount() >= 0.45 ? KP6_SCALES.night : KP6_SCALES.day;
+  return KP6_SCALES.day;
 }
 function kp6MidiHz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
 
@@ -7427,56 +7350,6 @@ function kp6FetchModList() {
 }
 
 // ====================================================================
-// 4. SMOOTHNESS PASS: cached night color grade (no full-screen multiply)
-// ====================================================================
-kp4DrawNight = function () {
-  if (G.acid || (G.mode !== 'play' && G.mode !== 'paused' && G.mode !== 'bonus')) return;
-  const n = kp4NightAmount();
-  const step = Math.round(n * 16);
-  if (!KP6.nightCache || KP6.nightCacheStep !== step) {
-    if (!KP6.nightCache) {
-      KP6.nightCache = document.createElement('canvas');
-      KP6.nightCache.width = 60;
-      KP6.nightCache.height = 110;
-    }
-    const g = KP6.nightCache.getContext('2d');
-    g.clearRect(0, 0, 60, 110);
-    if (n < 0.5) {
-      g.fillStyle = 'rgba(255,115,38,' + (0.14 * (1 - n * 1.5)) + ')';
-      g.fillRect(0, 0, 60, 110);
-    } else {
-      const k = (n - 0.5) * 2;
-      g.fillStyle = 'rgba(6,16,44,' + (0.18 + k * 0.34) + ')';
-      g.fillRect(0, 0, 60, 110);
-    }
-    KP6.nightCacheStep = step;
-  }
-  ctx.save();
-  ctx.drawImage(KP6.nightCache, 0, HUD, LW, TH);
-  // Visible rising moon
-  const rise = clamp((n - 0.15) / 0.75, 0, 1);
-  const mx = 455, my = HUD + 250 - rise * 150;
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  glowAt('#e7f0ff', mx, my, 68 + rise * 44, 0.24 + rise * 0.42);
-  ctx.restore();
-  ctx.fillStyle = 'rgba(236,242,255,' + (0.55 + rise * 0.4) + ')';
-  ctx.beginPath(); ctx.arc(mx, my, 24 + rise * 8, 0, 6.2832); ctx.fill();
-  ctx.fillStyle = 'rgba(12,22,40,0.55)';
-  ctx.beginPath(); ctx.arc(mx + 11, my - 5, 20 + rise * 6, 0, 6.2832); ctx.fill();
-  // Fireflies (capped & lightweight)
-  const flies = KP4.lowPower ? Math.round(3 + n * 4) : Math.round(6 + n * 16);
-  while (KP4_FLIES.length < flies) KP4_FLIES.push({ x: rand(40, 560), y: rand(80, 1000), p: rand(0, 6.28), s: rand(0.4, 1.1) });
-  ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < flies; i++) {
-    const f = KP4_FLIES[i];
-    const x = f.x + Math.sin(G.time * f.s + f.p) * 16;
-    const y = f.y + Math.cos(G.time * f.s * 0.7 + f.p) * 10;
-    glowAt('#ffe680', x, y + HUD, 9, 0.35 + n * 0.5);
-  }
-  ctx.restore();
-};
-
-// ====================================================================
 // 5. CLEAN PLAYFIELD: glowing animated shot arrows & brief lit shot name
 // ====================================================================
 function kp6DrawShotArrows() {
@@ -7742,7 +7615,7 @@ const KP7_UNLOCKS = [
   { lvl: 4, cat: 'ball', id: 'firefly', name: 'FIREFLY' },
   { lvl: 4, cat: 'menu', id: 'cut2', name: 'KING KROCCO' },
   { lvl: 5, cat: 'flip', id: 'rose', name: 'ROSE GOLD' },
-  { lvl: 5, cat: 'light', id: 'moon', name: 'MOONLIT BLUE' },
+  { lvl: 5, cat: 'light', id: 'moon', name: 'CLEAR SKY BLUE' },
   { lvl: 6, cat: 'ball', id: 'amethyst', name: 'AMETHYST' },
   { lvl: 6, cat: 'menu', id: 'weekly', name: 'WEEKLY DROP' },
   { lvl: 7, cat: 'flip', id: 'violet', name: 'VIOLET' },
@@ -7806,7 +7679,7 @@ addScore = function (base, x, y, label) {
 // cosmetic rendering: ball skin, flipper tint, lighting theme, menu Krocco
 const KP7_BALL = { gold: ['#fff6c8', '#ffd24a', '#9a6a00'], firefly: ['#f6ffd0', '#c8ff4a', '#4f7a00'], amethyst: ['#f3e4ff', '#b57bff', '#4a1d80'], obsidian: ['#9aa0b0', '#3a3d4a', '#0b0c12'] };
 const KP7_FLIP = { lagoon: '#3fd0ff', rose: '#ff9ab8', violet: '#b98cff' };
-const KP7_LIGHT = { sunset: 'rgba(255,120,40,0.16)', moon: 'rgba(60,90,200,0.18)', aurora: 'rgba(60,230,170,0.14)' };
+const KP7_LIGHT = { sunset: 'rgba(255,120,40,0.16)', moon: 'rgba(150,220,255,0.14)', aurora: 'rgba(60,230,170,0.14)' };
 const kp7DrawBallBase = drawBall;
 drawBall = function (b) {
   kp7DrawBallBase(b);
