@@ -378,6 +378,7 @@ const Audio = (() => {
     ready() { return !queue.length; },
     renderAllNow() { while (queue.length) { const [n, v] = queue.shift(); try { (CACHE[n] = CACHE[n] || [])[v] = SFXLIB.render(n, v); stats.rendered++; } catch (e) { stats.errors++; } } },
     startSynth,
+    musicLevel(v) { if (MUSIC.gain && ac) { try { MUSIC.gain.gain.setTargetAtTime(v, ac.currentTime, 0.4); } catch (e) {} } },
     ctx: () => ac, bus: () => bus, master: () => master, recDest: () => recDest,
   };
 
@@ -7527,6 +7528,1470 @@ buildTable(); buildAcid(); installMiniFlipper(); reshapeKrocco();
 HS = loadScores(); NET.pend = loadPending().length; CLOUD.pend = loadCloudPending().length; cloudKick();
 newGameState();
 Audio.startSynth();
+
+// ====================================================================
+// KROCCO UPDATE 7:
+// 1. Flow Mode (sound-healing zen mode + separate Flow board)
+// 2. MIDI + stems export
+// 3. Aimable skill shot (plunger power meter + 3 rotating lit targets)
+// 4. Krocco Video Mode mini-game
+// 5. Lily Pond upper table
+// 6. Progression + cosmetic unlocks (Locker)
+// ====================================================================
+
+const KP7 = {
+  flow: false, flowPending: false, flowOn: false,
+  harmony: 40, peak: 0, flowT: 0, flowPaused: false, rallyT: 0, lastShot: '', shotVariety: new Set(),
+  catches: 0, nudges: 0, gentle: 0, lastHitT: 0, lastFlipT: 0,
+  headphones: false, softVoice: false,
+  drones: null, binaural: null, flowBus: null, rev: null,
+  board: [], boardOk: null, boardStatus: '', submitted: false, myFlowId: '',
+  // skill shot
+  ss: { lit: 0, rotT: 0, result: '', resultT: 0, hits: 0, supers: 0, misses: 0, lastPower: 0, armed: false, armT: 0, armLit: 0 },
+  // video mode
+  vm: { lit: false, active: false, t: 0, x: 300, vx: 0, items: [], spawnT: 0, flies: 0, hits: 0, payout: 0, ball: null, speed: 1, done: false, endT: 0, flash: 0 },
+  // pond
+  pond: { pads: [false, false, false], jackpots: 0, visits: 0, exit: null, flash: 0 },
+  pondFlip: null,
+  // progression
+  xp: 0, level: 1, equip: { ball: 'chrome', flip: 'classic', light: 'swamp', menu: 'ogbe' }, unlockedNow: [], lastXpGain: 0, milestones: 0,
+  lockerOpen: false, lockerTab: 0,
+  exportStatus: '', midiBlob: null, stemsBlob: null,
+  log: [], logT0: 0, grooveT0: 0, flowLog: false,
+};
+const KP7_FLOW_URL = 'https://mantledb.sh/v2/ogbe-krocco-pinball-7f3a/flow';
+const KP7_FLOW_BPM = 60;
+
+// ---------------------------------------------------------------- helpers
+function kp7Btn(r, label, bg1, bg2, col, size) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.roundRect(r.x + 2, r.y + 4, r.w, r.h, Math.min(14, r.h / 2)); ctx.fill();
+  const g = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h); g.addColorStop(0, bg1); g.addColorStop(1, bg2);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, Math.min(14, r.h / 2)); ctx.fill();
+  ctx.strokeStyle = '#c9a15a'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = col || '#ffe6a8';
+  fitFont(ctx, label, size || 18, r.w - 14); ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
+  ctx.restore();
+}
+function kp7PRDate() {
+  const d = new Date(Date.now() - 4 * 3600e3);
+  return d.toISOString().slice(0, 10);
+}
+function kp7FileBase() {
+  let h = '';
+  try { h = storedHandle() || ''; } catch (e) {}
+  h = (h || 'krocco').replace(/[^a-z0-9_]/gi, '').toLowerCase() || 'krocco';
+  return 'krocco-pinball-' + h + '-' + kp7PRDate();
+}
+function kp7Download(blob, name) {
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
+    return true;
+  } catch (e) { return false; }
+}
+async function kp7ShareOrDownload(blob, name, title) {
+  try {
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ title: title || name, files: [file] });
+      return 'shared';
+    }
+  } catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
+  return kp7Download(blob, name) ? 'downloaded' : 'failed';
+}
+
+// ====================================================================
+// 6. PROGRESSION + COSMETIC UNLOCKS (looks only, never scoring)
+// ====================================================================
+const KP7_UNLOCKS = [
+  { lvl: 1, cat: 'ball', id: 'chrome', name: 'CHROME' },
+  { lvl: 1, cat: 'flip', id: 'classic', name: 'CLASSIC LIME' },
+  { lvl: 1, cat: 'light', id: 'swamp', name: 'SWAMP' },
+  { lvl: 1, cat: 'menu', id: 'ogbe', name: 'OGBE KROCCO' },
+  { lvl: 2, cat: 'ball', id: 'gold', name: 'GOLDEN PEARL' },
+  { lvl: 2, cat: 'menu', id: 'cut0', name: 'CLASSIC KROCCO' },
+  { lvl: 3, cat: 'flip', id: 'lagoon', name: 'LAGOON BLUE' },
+  { lvl: 3, cat: 'light', id: 'sunset', name: 'SUNSET GLOW' },
+  { lvl: 4, cat: 'ball', id: 'firefly', name: 'FIREFLY' },
+  { lvl: 4, cat: 'menu', id: 'cut2', name: 'KING KROCCO' },
+  { lvl: 5, cat: 'flip', id: 'rose', name: 'ROSE GOLD' },
+  { lvl: 5, cat: 'light', id: 'moon', name: 'MOONLIT BLUE' },
+  { lvl: 6, cat: 'ball', id: 'amethyst', name: 'AMETHYST' },
+  { lvl: 6, cat: 'menu', id: 'weekly', name: 'WEEKLY DROP' },
+  { lvl: 7, cat: 'flip', id: 'violet', name: 'VIOLET' },
+  { lvl: 7, cat: 'light', id: 'aurora', name: 'AURORA' },
+  { lvl: 8, cat: 'ball', id: 'obsidian', name: 'OBSIDIAN' },
+  { lvl: 8, cat: 'menu', id: 'cut4', name: 'PINK KROCCO' },
+];
+const KP7_CATS = [['ball', 'BALL'], ['flip', 'FLIPPERS'], ['light', 'LIGHTING'], ['menu', 'MENU KROCCO']];
+const KP7_PROG_KEY = 'krocco_pinball_progress_v7';
+function kp7XpForLevel(l) { return 150 * (l - 1) * l / 2 + (l - 1) * 100; } // cumulative XP to reach level l
+function kp7LevelFor(xp) { let l = 1; while (l < 60 && xp >= kp7XpForLevel(l + 1)) l++; return l; }
+function kp7LoadProgress() {
+  try {
+    const j = JSON.parse(localStorage.getItem(KP7_PROG_KEY) || 'null');
+    if (j && typeof j === 'object') {
+      KP7.xp = Math.max(0, Math.floor(+j.xp || 0));
+      if (j.equip && typeof j.equip === 'object') for (const [c] of KP7_CATS) if (typeof j.equip[c] === 'string') KP7.equip[c] = j.equip[c];
+      KP7.progHandle = typeof j.handle === 'string' ? j.handle : '';
+    }
+  } catch (e) {}
+  KP7.level = kp7LevelFor(KP7.xp);
+  for (const [c] of KP7_CATS) if (!kp7Unlocked(c, KP7.equip[c])) KP7.equip[c] = KP7_UNLOCKS.find(u => u.cat === c && u.lvl === 1).id;
+}
+function kp7SaveProgress() {
+  try { let h = ''; try { h = storedHandle() || ''; } catch (e) {} localStorage.setItem(KP7_PROG_KEY, JSON.stringify({ v: 1, xp: KP7.xp, equip: KP7.equip, handle: h })); } catch (e) {}
+}
+function kp7Unlocked(cat, id) { const u = KP7_UNLOCKS.find(u => u.cat === cat && u.id === id); return !!u && KP7.level >= u.lvl; }
+function kp7AwardXP(flow) {
+  let gain;
+  if (flow) gain = Math.round(Math.min(KP7.flowT, 900) / 6 + KP7.peak * 0.6);
+  else {
+    const sc = Math.floor(G.lastScore || G.score || 0);
+    gain = Math.round(Math.min(400, Math.sqrt(Math.max(0, sc)) / 40) + (G.acidVisits || 0) * 15 + (G.done || []).filter(Boolean).length * 20 + (RUN.modes || 0) * 5);
+  }
+  gain = Math.max(5, gain);
+  const before = KP7.level;
+  KP7.xp += gain; KP7.lastXpGain = gain;
+  KP7.level = kp7LevelFor(KP7.xp);
+  KP7.unlockedNow = KP7_UNLOCKS.filter(u => u.lvl > before && u.lvl <= KP7.level);
+  kp7SaveProgress();
+  return gain;
+}
+kp7LoadProgress();
+
+// mission milestones inside a game award extra balls (independent of XP)
+const kp7AddScoreBase = addScore;
+addScore = function (base, x, y, label) {
+  const before = G.score;
+  const v = kp7AddScoreBase(base, x, y, label);
+  if (G.mode === 'play' && !KP7.flow) {
+    const M = 25000000;
+    const mb = Math.floor(before / M), ma = Math.floor(G.score / M);
+    if (ma > mb && ma <= 6) {
+      G.extra++; KP7.milestones++;
+      callout('MISSION MILESTONE', fmt(ma * M) + ' · EXTRA BALL', GOLD, 2.2); Audio.S.jackpot();
+    }
+  }
+  return v;
+};
+
+// cosmetic rendering: ball skin, flipper tint, lighting theme, menu Krocco
+const KP7_BALL = { gold: ['#fff6c8', '#ffd24a', '#9a6a00'], firefly: ['#f6ffd0', '#c8ff4a', '#4f7a00'], amethyst: ['#f3e4ff', '#b57bff', '#4a1d80'], obsidian: ['#9aa0b0', '#3a3d4a', '#0b0c12'] };
+const KP7_FLIP = { lagoon: '#3fd0ff', rose: '#ff9ab8', violet: '#b98cff' };
+const KP7_LIGHT = { sunset: 'rgba(255,120,40,0.16)', moon: 'rgba(60,90,200,0.18)', aurora: 'rgba(60,230,170,0.14)' };
+const kp7DrawBallBase = drawBall;
+drawBall = function (b) {
+  kp7DrawBallBase(b);
+  const skin = KP7.equip.ball;
+  if (skin === 'chrome' || !KP7_BALL[skin] || G.acid) return;
+  const x = b.x, y = b.y + HUD, r = b.r * (b.state === 'ramp' ? 1.25 : 1);
+  const [hi, mid, lo] = KP7_BALL[skin];
+  ctx.save();
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+  g.addColorStop(0, hi); g.addColorStop(0.45, mid); g.addColorStop(1, lo);
+  ctx.globalAlpha = skin === 'obsidian' ? 0.92 : 0.82;
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+  ctx.globalAlpha = 0.9; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(x - r * 0.34, y - r * 0.38, r * 0.24, r * 0.15, -0.7, 0, 7); ctx.fill();
+  ctx.restore();
+};
+const kp7DrawFlipBase = drawFlippers;
+drawFlippers = function () {
+  kp7DrawFlipBase();
+  const col = KP7_FLIP[KP7.equip.flip];
+  if (!col || G.acid) return;
+  for (const f of T.flippers) {
+    if (f.mini) continue;
+    ctx.save(); v5FlipperShape(f, 0); ctx.clip();
+    ctx.globalAlpha = 0.42; ctx.fillStyle = col; ctx.fillRect(0, 0, LW, LH); ctx.restore();
+  }
+};
+function kp7DrawLighting() {
+  const col = KP7_LIGHT[KP7.equip.light];
+  if (!col || G.acid || (G.mode !== 'play' && G.mode !== 'paused' && G.mode !== 'bonus')) return;
+  ctx.save(); ctx.fillStyle = col; ctx.fillRect(0, HUD, LW, TH); ctx.restore();
+}
+function kp7MenuImg() {
+  const m = KP7.equip.menu;
+  if (m === 'ogbe') return null;
+  if (m === 'weekly') return KP6.weeklyCapImg || null;
+  return IMG[m] || null;
+}
+
+// ====================================================================
+// 1. FLOW MODE
+// ====================================================================
+function kp7FlowActive() { return KP7.flow && (G.mode === 'play' || G.mode === 'paused' || G.mode === 'bonus'); }
+function kp7MusicLevel(v) { try { if (Audio.musicLevel) Audio.musicLevel(v); } catch (e) {} }
+function kp7BusLevel(v) { try { const b = Audio.bus && Audio.bus(); const ac = Audio.ctx && Audio.ctx(); if (b && ac) b.gain.setTargetAtTime(v, ac.currentTime, 0.3); } catch (e) {} }
+
+function kp7MakeReverb(ac, seconds, decay) {
+  const len = Math.floor(ac.sampleRate * seconds);
+  const ir = ac.createBuffer(2, len, ac.sampleRate);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay); }
+  const c = ac.createConvolver(); c.buffer = ir; return c;
+}
+function kp7StartDrones() {
+  const ac = Audio.ctx && Audio.ctx();
+  if (!ac || ac.state === 'closed') return;
+  kp7StopDrones(true);
+  const master = Audio.master() || ac.destination;
+  const out = ac.createGain(); out.gain.value = 0.0001; out.connect(master);
+  const rev = kp7MakeReverb(ac, 3.6, 2.2);
+  const wet = ac.createGain(); wet.gain.value = 0.55; rev.connect(wet); wet.connect(out);
+  const dry = ac.createGain(); dry.gain.value = 0.8; dry.connect(out);
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1400; lp.Q.value = 0.5;
+  lp.connect(dry); lp.connect(rev);
+  const nodes = [];
+  // 432 Hz-based tuning: A=432 → C4 = 256.87, plus 528 Hz (solfeggio "love") and 396 Hz drones
+  const C4 = 432 * Math.pow(2, -9 / 12);
+  const voices = [
+    { f: C4 / 2, type: 'sine', g: 0.16 },       // 128.4 Hz root
+    { f: C4 * 1.5, type: 'sine', g: 0.07 },     // fifth
+    { f: 396, type: 'sine', g: 0.045 },
+    { f: 528, type: 'sine', g: 0.035 },
+    { f: C4 * 2, type: 'triangle', g: 0.025 },
+    { f: C4 * 2 * 1.0035, type: 'sine', g: 0.03 },
+  ];
+  voices.forEach((v, i) => {
+    const o = ac.createOscillator(); o.type = v.type; o.frequency.value = v.f;
+    const g = ac.createGain(); g.gain.value = v.g;
+    const lfo = ac.createOscillator(); lfo.frequency.value = 0.03 + i * 0.017;
+    const lg = ac.createGain(); lg.gain.value = v.g * 0.6;
+    lfo.connect(lg); lg.connect(g.gain);
+    o.connect(g); g.connect(lp); o.start(); lfo.start();
+    nodes.push(o, lfo);
+  });
+  // slow evolving pad filter sweep
+  const flfo = ac.createOscillator(); flfo.frequency.value = 0.05; const flg = ac.createGain(); flg.gain.value = 600;
+  flfo.connect(flg); flg.connect(lp.frequency); flfo.start(); nodes.push(flfo);
+  // water / rain texture: looped filtered noise with slow swell
+  const nb = ac.createBuffer(1, ac.sampleRate * 4, ac.sampleRate); const nd = nb.getChannelData(0);
+  let lpv = 0; for (let i = 0; i < nd.length; i++) { lpv += 0.12 * ((Math.random() * 2 - 1) - lpv); nd[i] = lpv; }
+  const ns = ac.createBufferSource(); ns.buffer = nb; ns.loop = true;
+  const nf = ac.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 1800; nf.Q.value = 0.6;
+  const ng = ac.createGain(); ng.gain.value = 0.35;
+  const nlfo = ac.createOscillator(); nlfo.frequency.value = 0.08; const nlg = ac.createGain(); nlg.gain.value = 0.18;
+  nlfo.connect(nlg); nlg.connect(ng.gain);
+  ns.connect(nf); nf.connect(ng); ng.connect(dry); ng.connect(rev); ns.start(); nlfo.start(); nodes.push(ns, nlfo);
+  out.gain.setTargetAtTime(0.9, ac.currentTime, 1.5);
+  KP7.drones = { out, nodes };
+  KP7.rev = rev;
+  kp7SetBinaural(KP7.headphones);
+}
+function kp7SetBinaural(on) {
+  const ac = Audio.ctx && Audio.ctx();
+  if (KP7.binaural) { try { KP7.binaural.nodes.forEach(n => n.stop()); KP7.binaural.out.disconnect(); } catch (e) {} KP7.binaural = null; }
+  if (!on || !ac || !KP7.drones) return;
+  try {
+    const out = ac.createGain(); out.gain.value = 0.05; out.connect(KP7.drones.out);
+    const mk = (f, pan) => { const o = ac.createOscillator(); o.frequency.value = f; const p = ac.createStereoPanner ? ac.createStereoPanner() : null; o.connect(p || out); if (p) { p.pan.value = pan; p.connect(out); } o.start(); return o; };
+    // theta beat ~6 Hz on a 216 Hz carrier (432/2)
+    const a = mk(216, -1), b = mk(222, 1);
+    KP7.binaural = { out, nodes: [a, b] };
+  } catch (e) {}
+}
+function kp7StopDrones(immediate) {
+  const d = KP7.drones; if (!d) return;
+  KP7.drones = null;
+  if (KP7.binaural) { try { KP7.binaural.nodes.forEach(n => n.stop()); } catch (e) {} KP7.binaural = null; }
+  try {
+    const ac = d.out.context;
+    d.out.gain.setTargetAtTime(0.0001, ac.currentTime, immediate ? 0.05 : 0.8);
+    setTimeout(() => { try { d.nodes.forEach(n => n.stop()); d.out.disconnect(); } catch (e) {} }, immediate ? 200 : 3000);
+  } catch (e) {}
+}
+function kp7FlowChime(f) {
+  const ac = Audio.ctx && Audio.ctx();
+  if (!ac || !KP7.drones || Audio.muted) return;
+  try {
+    const t = ac.currentTime;
+    [1, 2.01, 3.0].forEach((h, i) => {
+      const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = (f || 528) * h;
+      const g = ac.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.12 / (i + 1), t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+      o.connect(g); g.connect(KP7.drones.out); o.start(t); o.stop(t + 2.5);
+    });
+  } catch (e) {}
+}
+
+// gentle flow notes: reuse tuned-table scale logic, softer + longer, logged for export
+function kp7FlowNote(kind, midi, vel) {
+  const ac = Audio.ctx && Audio.ctx();
+  const t = KP7.logT0 ? (performance.now() - KP7.logT0) / 1000 : 0;
+  kp7LogNote(kind, midi, vel, t, true);
+  if (!ac || !KP7.drones || Audio.muted || headless) return;
+  try {
+    const now = ac.currentTime;
+    const step = 60 / KP7_FLOW_BPM / 2; // 8th-note grid at the slow flow tempo
+    const ng = Math.ceil(now / step) * step;
+    const st = (ng - now) <= 0.16 ? ng : now + 0.005;
+    const f = 432 * Math.pow(2, (midi - 69) / 12);
+    const dur = kind === 'flip' ? 1.2 : 2.0;
+    const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+    const o2 = ac.createOscillator(); o2.type = 'sine'; o2.frequency.value = f * 2.0;
+    const g = ac.createGain(); const v = 0.05 + 0.08 * (vel || 0.6);
+    g.gain.setValueAtTime(0.0001, st); g.gain.linearRampToValueAtTime(v, st + 0.04); g.gain.exponentialRampToValueAtTime(0.0001, st + dur);
+    const g2 = ac.createGain(); g2.gain.value = 0.25;
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(KP7.drones.out);
+    if (KP7.rev) g.connect(KP7.rev);
+    o.start(st); o2.start(st); o.stop(st + dur + 0.05); o2.stop(st + dur + 0.05);
+  } catch (e) {}
+}
+const KP7_FLOW_SCALE = [0, 2, 4, 7, 9, 12, 14, 16]; // C 432-based major pentatonic
+function kp7FlowMidi(deg, oct) { const n = KP7_FLOW_SCALE.length; const d = ((deg % n) + n) % n; return 60 + KP7_FLOW_SCALE[d] + 12 * (oct || 0); }
+
+// harmony meter
+function kp7Harmony(delta, why) {
+  if (!KP7.flow) return;
+  KP7.harmony = clamp(KP7.harmony + delta, 0, 100);
+  KP7.peak = Math.max(KP7.peak, KP7.harmony);
+}
+function kp7FlowCatch(b) {
+  KP7.catches++;
+  b.state = 'flowcatch'; b.vx = 0; b.vy = 0; b.catchT = 0;
+  b.cx0 = b.x; b.cy0 = Math.min(b.y, TH - 20);
+  kp7Harmony(-6, 'drain');
+  KP7.rallyT = 0;
+  kp7FlowChime(528);
+  kp7LogNote('catch', 84, 0.5, KP7.logT0 ? (performance.now() - KP7.logT0) / 1000 : 0, true);
+}
+function kp7FlowUpdate(dt) {
+  if (!KP7.flow || G.mode !== 'play') return;
+  KP7.flowT += dt;
+  KP7.rallyT += dt;
+  // sustained rally reward
+  if (KP7.rallyT > 0 && Math.floor(KP7.rallyT / 4) !== Math.floor((KP7.rallyT - dt) / 4)) kp7Harmony(3, 'rally');
+  // slow decay toward calm baseline
+  KP7.harmony = clamp(KP7.harmony - dt * 0.35, 0, 100);
+  // cradles + gentle passes
+  for (const b of G.balls) {
+    if (b.state === 'flowcatch') {
+      b.catchT += dt;
+      const k = clamp(b.catchT / 1.4, 0, 1), e = k * k * (3 - 2 * k);
+      const tx = 246, ty = 962;
+      b.x = lerp(b.cx0, tx, e); b.y = lerp(b.cy0, ty, e) - Math.sin(k * Math.PI) * 60;
+      if (k >= 1) { b.state = 'play'; b.x = tx; b.y = ty; b.vx = 40; b.vy = 60; b.hist.length = 0; b.longHist.length = 0; }
+      continue;
+    }
+    if (b.state !== 'play') continue;
+    const held = T.flippers[0].held || T.flippers[1].held;
+    const near = T.flippers.some(f => !f.mini && Math.hypot(b.x - f.px, b.y - f.py) < 100);
+    if (held && near && b.y > 900 && Math.hypot(b.vx, b.vy) < 140) {
+      b.cradleFlow = (b.cradleFlow || 0) + dt;
+      if (b.cradleFlow > 1.2) { b.cradleFlow = 0; kp7Harmony(2.5, 'cradle'); KP7.gentle++; }
+    } else b.cradleFlow = 0;
+    if (b.y > TH + 10 && b.x < 541) kp7FlowCatch(b);
+  }
+  // keep flow endless: never end balls
+  if (G.ballSave < 5) G.ballSave = 5;
+  KP7.peak = Math.max(KP7.peak, KP7.harmony);
+}
+const kp7DrainBase = drainBall;
+drainBall = function (b) {
+  if (KP7.flow) { kp7FlowCatch(b); return; }
+  return kp7DrainBase(b);
+};
+const kp7NudgeBase = doNudge;
+doNudge = function (dir) {
+  const r = kp7NudgeBase(dir);
+  if (KP7.flow && r !== false) { KP7.nudges++; kp7Harmony(-7, 'nudge'); }
+  return r;
+};
+const kp7ShotBase = shotMade;
+shotMade = function (shot, b) {
+  const r = kp7ShotBase(shot, b);
+  if (KP7.flow) {
+    if (shot !== KP7.lastShot) kp7Harmony(2.5, 'variety');
+    KP7.lastShot = shot; KP7.shotVariety.add(shot);
+  }
+  return r;
+};
+// flow: suppress harsh callouts / voice
+const kp7CalloutBase = callout;
+callout = function (title, sub, color, dur) {
+  if (KP7.flow && G.mode !== 'flowend') {
+    if (/TILT|WARNING|OUTLANE|DRAIN/.test(String(title))) return;
+    FX.callouts.length = 0;
+    return kp7CalloutBase(title, sub, '#bfe9d8', Math.min(dur || 1.8, 1.6));
+  }
+  return kp7CalloutBase(title, sub, color, dur);
+};
+
+function kp7StartFlow() {
+  KP7.flowPending = true;
+  startGame();
+}
+function kp7EndFlow() {
+  if (!KP7.flow) return;
+  KP7.flowOn = false;
+  kp7StopRecordingSafe();
+  kp7AwardXP(true);
+  G.mode = 'flowend'; G.modeT = 0; G.balls = [];
+  keys.left = keys.right = keys.plunge = false;
+  KP7.exportStatus = ''; KP7.submitted = false; KP7.boardStatus = '';
+  kp7FetchFlow();
+  const h = (() => { try { return storedHandle(); } catch (e) { return ''; } })();
+  kp7SubmitFlow(h || '');
+}
+function kp7LeaveFlow() {
+  KP7.flow = false; KP7.flowOn = false;
+  kp7StopDrones(false);
+  kp7MusicLevel(0.32); kp7BusLevel(1);
+  G.mode = 'title'; G.modeT = 0;
+}
+function kp7StopRecordingSafe() { try { kp6StopRecording(); } catch (e) {} }
+
+// Flow board (separate doc, same store + protections)
+function kp7FlowHash(id, s, d, c, v) {
+  const raw = 'kp7f:' + id + ':' + s + ':' + d + ':' + c + ':' + v;
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) { h ^= raw.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
+function kp7FlowPlausible(e) {
+  if (!e || typeof e !== 'object') return false;
+  if (KP6.hiddenIds && KP6.hiddenIds.has(e.id)) return false;
+  if (e.h && KP6.hiddenHandles && KP6.hiddenHandles.has(String(e.h).toLowerCase())) return false;
+  if (typeof e.id !== 'string' || !/^[a-z0-9-]{4,40}$/.test(e.id)) return false;
+  const s = Math.floor(+e.s); if (!isFinite(s) || s < 1 || s > 100) return false;
+  const r = e.r; if (!r || typeof r !== 'object') return false;
+  const d = Math.floor(+r.d), c = Math.floor(+r.c), v = Math.floor(+r.v);
+  if (!isFinite(d) || d < 5 || d > 14400) return false;
+  if (!isFinite(c) || c < 0 || c > 2000) return false;
+  if (r.h !== kp7FlowHash(e.id, s, d, c, v)) return false;
+  if (typeof e.img === 'string' && e.img.length > 9000) return false;
+  return true;
+}
+function kp7CleanFlow(e) {
+  if (!kp7FlowPlausible(e)) return null;
+  return { id: e.id, n: String(e.n || 'KROCCO').slice(0, 15), h: String(e.h || '').slice(0, 15), s: Math.floor(+e.s), t: +e.t || 0, img: typeof e.img === 'string' ? e.img : '', d: Math.floor(+e.r.d), r: { d: +e.r.d | 0, c: +e.r.c | 0, v: +e.r.v | 0, h: String(e.r.h) } };
+}
+function kp7MergeFlow(a, b) {
+  const m = new Map();
+  for (const e of [...(a || []), ...(b || [])]) { const c = kp7CleanFlow(e); if (!c) continue; const p = m.get(c.id); if (!p || c.s > p.s) m.set(c.id, c); }
+  return [...m.values()].sort((x, y) => y.s - x.s || y.d - x.d).slice(0, 60);
+}
+function kp7NetOn() { return !headless && /^https?:$/.test(location.protocol) && !/[?&]nonet\b/.test(location.search); }
+function kp7FetchFlow() {
+  if (!kp7NetOn()) return Promise.resolve();
+  return fetch(KP7_FLOW_URL, { cache: 'no-store' }).then(r => r.status === 404 ? { entries: [] } : r.json()).then(j => { KP7.board = kp7MergeFlow(j && j.entries, []); KP7.boardOk = true; }).catch(() => { KP7.boardOk = false; });
+}
+function kp7SubmitFlow(handle) {
+  if (KP7.submitted) return;
+  KP7.submitted = true;
+  const id = (cloudId() + '-' + rndHex(4)).slice(0, 40);
+  const s = Math.max(1, Math.round(KP7.peak));
+  const d = Math.max(5, Math.round(KP7.flowT));
+  const c = KP7.catches | 0, v = KP7.shotVariety.size | 0;
+  const h = String(handle || '').replace(/^@+/, '').slice(0, 15);
+  let img = ''; try { img = KP4.cardPic || ''; } catch (e) {}
+  const entry = { id, n: h ? h.toUpperCase() : 'KROCCO', h, s, t: Date.now(), img, r: { d, c, v, h: kp7FlowHash(id, s, d, c, v) } };
+  KP7.myFlowId = id;
+  if (!kp7FlowPlausible(entry)) { KP7.boardStatus = 'SESSION TOO SHORT FOR THE FLOW BOARD'; return; }
+  KP7.board = kp7MergeFlow(KP7.board, [entry]);
+  if (!kp7NetOn()) { KP7.boardStatus = 'SAVED ON THIS DEVICE (OFFLINE)'; return; }
+  KP7.boardStatus = 'SENDING TO THE FLOW BOARD…';
+  fetch(KP7_FLOW_URL, { cache: 'no-store' }).then(r => r.status === 404 ? { entries: [] } : r.json()).catch(() => ({ entries: [] }))
+    .then(j => fetch(KP7_FLOW_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, entries: kp7MergeFlow(j && j.entries, [entry]) }) }))
+    .then(() => kp7FetchFlow()).then(() => { KP7.boardStatus = 'ON THE FLOW BOARD'; }).catch(() => { KP7.boardStatus = 'FLOW BOARD OFFLINE'; });
+}
+
+// flow visuals
+function kp7DrawFlow() {
+  if (!kp7FlowActive()) return;
+  const t = KP7.flowT, H = KP7.harmony / 100;
+  ctx.save();
+  // slow color breathing
+  const br = 0.5 + 0.5 * Math.sin(t * 0.45);
+  ctx.fillStyle = 'rgba(' + Math.round(40 + 30 * br) + ',' + Math.round(120 + 60 * H) + ',' + Math.round(140 + 40 * br) + ',' + (0.08 + 0.06 * br) + ')';
+  ctx.fillRect(0, HUD, LW, TH);
+  // ripples around the ball
+  ctx.globalCompositeOperation = 'lighter';
+  for (const b of G.balls) {
+    if (b.state === 'gone') continue;
+    for (let k = 0; k < 3; k++) {
+      const rr = ((t * 28 + k * 30) % 90) + 12;
+      ctx.strokeStyle = 'rgba(160,240,220,' + (0.35 * (1 - rr / 110) * (0.4 + H)) + ')'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(b.x, b.y + HUD, rr, 0, 6.2832); ctx.stroke();
+    }
+  }
+  // fireflies
+  const n = 14;
+  for (let i = 0; i < n; i++) {
+    const x = 60 + ((i * 97) % 480) + Math.sin(t * 0.3 + i) * 30;
+    const y = HUD + 120 + ((i * 173) % 860) + Math.cos(t * 0.25 + i * 1.7) * 24;
+    const a = (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 0.9 + i * 2.1))) * (0.35 + 0.65 * H);
+    glowAt('#ffe680', x, y, 10, 0.5 * a);
+  }
+  ctx.restore();
+  // lily pads catching the ball
+  for (const b of G.balls) if (b.state === 'flowcatch') {
+    ctx.save(); const k = clamp(b.catchT / 1.4, 0, 1);
+    kpLilyPad(b.x, b.y + HUD + 8, 30 + 6 * Math.sin(k * Math.PI), '#bfffe8', 0.95);
+    ctx.restore();
+  }
+  // HARMONY meter replaces the score in the HUD
+  ctx.save();
+  ctx.fillStyle = '#060805'; ctx.fillRect(166, 14, LW - 166 - 14, 136);
+  const X = 176, W = LW - X - 26;
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.font = '16px ' + FONT; ctx.fillStyle = '#bfe9d8'; ctx.fillText('FLOW MODE', X, 38);
+  const mm = Math.floor(KP7.flowT / 60), ss = Math.floor(KP7.flowT % 60);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#ffe08a'; ctx.fillText(mm + ':' + String(ss).padStart(2, '0'), X + W, 38);
+  ctx.textAlign = 'left'; ctx.font = '13px ' + FONT; ctx.fillStyle = '#9fd8c4'; ctx.fillText('HARMONY', X, 66);
+  ctx.textAlign = 'right'; ctx.font = '30px ' + FONT; ctx.fillStyle = '#e8fff4'; ctx.fillText(Math.round(KP7.harmony) + '%', X + W, 72);
+  ctx.fillStyle = '#0e2a24'; ctx.beginPath(); ctx.roundRect(X, 82, W, 16, 8); ctx.fill();
+  const g = ctx.createLinearGradient(X, 0, X + W, 0); g.addColorStop(0, '#3aa0a8'); g.addColorStop(1, '#bfffa0');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(X, 82, Math.max(8, W * H), 16, 8); ctx.fill();
+  ctx.textAlign = 'left'; ctx.font = '11px ' + FONT; ctx.fillStyle = '#9fd8c4';
+  ctx.fillText('PEAK ' + Math.round(KP7.peak) + '%  ·  LILY CATCHES ' + KP7.catches, X, 118);
+  ctx.restore();
+  // control pills
+  kp7Btn(KP7_FLOW_PAUSE, G.mode === 'paused' ? 'RESUME' : 'PAUSE', '#1d4a44', '#0a2422', '#ffe6a8', 14);
+  kp7Btn(KP7_FLOW_END, 'END FLOW', '#4a2a1d', '#24100a', '#ffe6a8', 14);
+  kp7Btn(KP7_FLOW_HP, KP7.headphones ? '🎧 BINAURAL ON' : '🎧 HEADPHONES', KP7.headphones ? '#2f6b5a' : '#14382e', '#0a2422', '#dfffee', 12);
+  kp7Btn(KP7_FLOW_VOICE, KP7.softVoice ? 'SOFT VOICE ON' : 'VOICE OFF', '#14382e', '#0a2422', '#dfffee', 12);
+}
+const KP7_FLOW_PAUSE = { x: 40, y: HUD + 1040, w: 110, h: 36 };
+const KP7_FLOW_END = { x: 160, y: HUD + 1040, w: 120, h: 36 };
+const KP7_FLOW_HP = { x: 290, y: HUD + 1040, w: 150, h: 36 };
+const KP7_FLOW_VOICE = { x: 450, y: HUD + 1040, w: 120, h: 36 };
+
+// flow end screen
+const KP7_FE_AGAIN = { x: 40, y: HUD + 1010, w: 160, h: 48 };
+const KP7_FE_MENU = { x: 220, y: HUD + 1010, w: 160, h: 48 };
+const KP7_FE_MIDI = { x: 400, y: HUD + 1010, w: 76, h: 48 };
+const KP7_FE_STEMS = { x: 484, y: HUD + 1010, w: 80, h: 48 };
+const KP7_FE_SONG = { x: 400, y: HUD + 950, w: 164, h: 48 };
+function kp7DrawFlowEnd() {
+  if (G.mode !== 'flowend') return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(3,14,14,0.9)'; ctx.fillRect(0, HUD, LW, TH);
+  kpWoodPanel(36, HUD + 60, LW - 72, 300, 18);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '40px ' + FONT; ctx.fillStyle = '#bfffe8'; ctx.fillText('FLOW SESSION', LW / 2, HUD + 112);
+  const mm = Math.floor(KP7.flowT / 60), ss = Math.floor(KP7.flowT % 60);
+  ctx.font = '20px ' + FONT; ctx.fillStyle = '#ffe08a'; ctx.fillText('TIME IN FLOW', LW / 2 - 130, HUD + 170);
+  ctx.fillText('HARMONY PEAK', LW / 2 + 130, HUD + 170);
+  ctx.font = '48px ' + FONT; ctx.fillStyle = '#fffbe6';
+  ctx.fillText(mm + ':' + String(ss).padStart(2, '0'), LW / 2 - 130, HUD + 222);
+  ctx.fillText(Math.round(KP7.peak) + '%', LW / 2 + 130, HUD + 222);
+  ctx.font = '15px ' + FONT; ctx.fillStyle = '#bfe9d8';
+  ctx.fillText('LILY CATCHES ' + KP7.catches + '  ·  GENTLE CRADLES ' + KP7.gentle + '  ·  VARIED SHOTS ' + KP7.shotVariety.size, LW / 2, HUD + 290);
+  ctx.font = '14px ' + FONT; ctx.fillStyle = '#ffe08a'; ctx.fillText('SWAMP XP +' + KP7.lastXpGain + '  ·  LEVEL ' + KP7.level, LW / 2, HUD + 326);
+  // flow board
+  kpWoodPanel(36, HUD + 380, LW - 72, 540, 18);
+  ctx.font = '26px ' + FONT; ctx.fillStyle = '#bfffe8'; ctx.fillText('FLOW BOARD', LW / 2, HUD + 420);
+  ctx.font = '13px ' + FONT; ctx.fillStyle = '#9fd8c4'; ctx.fillText(KP7.boardStatus || (KP7.boardOk === false ? 'FLOW BOARD OFFLINE' : 'HARMONY PEAK · TIME IN FLOW'), LW / 2, HUD + 450);
+  const rows = KP7.board.slice(0, 8);
+  if (!rows.length) { ctx.font = '16px ' + FONT; ctx.fillStyle = '#cfe3c0'; ctx.fillText('BE THE FIRST TO FLOW', LW / 2, HUD + 520); }
+  rows.forEach((e, i) => {
+    const y = HUD + 490 + i * 50;
+    if (e.id === KP7.myFlowId) { ctx.fillStyle = 'rgba(185,242,106,0.16)'; ctx.fillRect(56, y - 22, LW - 112, 44); }
+    ctx.textAlign = 'left'; ctx.font = '18px ' + FONT; ctx.fillStyle = '#ffe08a'; ctx.fillText((i + 1) + '.', 66, y);
+    const im = e.img ? thumbImage(e.img) : null;
+    if (im) ctx.drawImage(im, 100, y - 18, 36, 36);
+    else { const f = IMG['face' + (i % 5)]; if (f) ctx.drawImage(f, 100, y - 18, 36, 36); }
+    ctx.fillStyle = '#fffbe6'; ctx.fillText(e.h ? '@' + e.h : e.n, 146, y);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#bfffe8'; ctx.fillText(e.s + '%', LW - 130, y);
+    ctx.fillStyle = '#cfe3c0'; ctx.font = '14px ' + FONT; ctx.fillText(Math.floor(e.d / 60) + ':' + String(e.d % 60).padStart(2, '0'), LW - 66, y);
+  });
+  ctx.restore();
+  kp7Btn(KP7_FE_SONG, '♪ EXPORT MY SONG', '#14382e', '#0a2422', '#ffe08a', 15);
+  kp7Btn(KP7_FE_AGAIN, 'FLOW AGAIN', '#3f8a42', '#235c30', '#fffbe6', 18);
+  kp7Btn(KP7_FE_MENU, 'MENU', '#1d4a44', '#0a2422', '#ffe6a8', 18);
+  kp7Btn(KP7_FE_MIDI, 'MIDI', '#2c1b0e', '#1a0f06', '#ffe08a', 15);
+  kp7Btn(KP7_FE_STEMS, 'STEMS', '#2c1b0e', '#1a0f06', '#ffe08a', 15);
+  ctx.save(); ctx.textAlign = 'center'; ctx.font = '11px ' + FONT; ctx.fillStyle = '#cfe3c0';
+  ctx.fillText('DROP INTO YOUR MPC OR DAW', 482, HUD + 1074); ctx.restore();
+  if (KP7.exportStatus) { ctx.save(); ctx.textAlign = 'center'; ctx.font = '13px ' + FONT; ctx.fillStyle = '#ffe08a'; fitFont(ctx, KP7.exportStatus, 13, 560); ctx.fillText(KP7.exportStatus, LW / 2, HUD + 940); ctx.restore(); }
+}
+
+
+// ====================================================================
+// 3. AIMABLE SKILL SHOT
+// ====================================================================
+const KP7_SS_TARGETS = [{ x: 150, y: 176, p: 0.30 }, { x: 206, y: 150, p: 0.58 }, { x: 262, y: 172, p: 0.86 }];
+const kp7PlungerReleaseBase = plungerRelease;
+plungerRelease = function (p, tap) {
+  let pw = p;
+  if (tap && p < 0.2) pw = 0.62;
+  const had = !!shooterBall();
+  const r = kp7PlungerReleaseBase(p, tap);
+  if (had && G.mode === 'play' && !bot) {
+    const s = KP7.ss;
+    s.lastPower = pw; s.armed = true; s.armT = 5; s.armLit = s.lit;
+    const tg = KP7_SS_TARGETS[s.lit];
+    const d = Math.abs(pw - tg.p);
+    if (d <= 0.035) {
+      s.supers++; s.result = 'SUPER'; s.resultT = 2.6;
+      if (!KP7.flow) { const v = addScore(2000000); callout('SUPER SKILL SHOT', 'PERFECT POWER · ' + fmt(v), GOLD, 2.2); }
+      else kp7Harmony(10, 'skill');
+      Audio.S.skillshot(true); flash(GOLD, 0.45); shake(8);
+      RUN.superSkill++;
+    } else if (d <= 0.10) {
+      s.hits++; s.result = 'HIT'; s.resultT = 2.2;
+      if (!KP7.flow) { const v = addScore(750000); callout('SKILL SHOT', 'LIT TARGET · ' + fmt(v), LIME, 2.0); }
+      else kp7Harmony(6, 'skill');
+      Audio.S.skillshot(false); flash(LIME, 0.3);
+      RUN.skill++;
+    } else {
+      s.misses++; s.result = 'MISS'; s.resultT = 1.2;
+    }
+    s.lit = (s.lit + 1) % 3;
+  }
+  return r;
+};
+function kp7DrawSkillShot() {
+  if (G.mode !== 'play' || G.acid) return;
+  const s = KP7.ss;
+  const sb = shooterBall();
+  const show = !!sb || s.armed;
+  if (!show && s.resultT <= 0) return;
+  ctx.save();
+  KP7_SS_TARGETS.forEach((t, i) => {
+    const lit = i === s.lit && !!sb && plunge.held || (i === s.armLit && s.armed);
+    const x = t.x, y = t.y + HUD;
+    const pulse = 0.6 + 0.4 * Math.sin(G.time * 8);
+    ctx.save();
+    if (lit) { ctx.globalCompositeOperation = 'lighter'; glowAt(GOLD, x, y, 30, 0.55 * pulse); ctx.globalCompositeOperation = 'source-over'; }
+    ctx.fillStyle = lit ? '#ffe08a' : 'rgba(20,40,34,0.85)';
+    ctx.beginPath(); ctx.arc(x, y, 15, 0, 6.2832); ctx.fill();
+    ctx.strokeStyle = lit ? '#fff6c8' : '#6f8a70'; ctx.lineWidth = 2.5; ctx.stroke();
+    kpLilyPad(x, y, 9, lit ? '#3f8a42' : '#2f6b3a', 0.9);
+    ctx.restore();
+  });
+  if (sb && plunge.held) {
+    // big power meter beside the plunger lane
+    const x = 470, y0 = HUD + 560, h = 300, w = 26;
+    ctx.fillStyle = 'rgba(5,10,8,0.82)'; ctx.beginPath(); ctx.roundRect(x - 6, y0 - 26, w + 12, h + 36, 10); ctx.fill();
+    ctx.strokeStyle = '#c9a15a'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#10241e'; ctx.fillRect(x, y0, w, h);
+    KP7_SS_TARGETS.forEach((t, i) => {
+      const yc = y0 + h * (1 - t.p);
+      ctx.fillStyle = i === s.lit ? 'rgba(255,208,80,0.85)' : 'rgba(120,150,130,0.35)';
+      ctx.fillRect(x, yc - h * 0.10, w, h * 0.20);
+      if (i === s.lit) { ctx.fillStyle = '#fff6c8'; ctx.fillRect(x, yc - h * 0.035, w, h * 0.07); }
+    });
+    const p = plunge.p;
+    const yy = y0 + h * (1 - p);
+    ctx.fillStyle = '#b9f26a'; ctx.fillRect(x - 8, yy - 3, w + 16, 6);
+    ctx.textAlign = 'center'; ctx.font = '12px ' + FONT; ctx.fillStyle = '#ffe08a';
+    ctx.fillText('POWER', x + w / 2, y0 - 10);
+    ctx.font = '11px ' + FONT; ctx.fillStyle = '#dfffee';
+    ctx.fillText('RELEASE ON THE LIT TARGET', 300, HUD + 262);
+  }
+  if (s.resultT > 0 && s.result !== 'MISS') {
+    ctx.globalAlpha = Math.min(1, s.resultT);
+    ctx.textAlign = 'center'; ctx.font = '26px ' + FONT;
+    ctx.lineWidth = 5; ctx.strokeStyle = '#071410';
+    const txt = s.result === 'SUPER' ? 'SUPER SKILL SHOT!' : 'SKILL SHOT!';
+    ctx.strokeText(txt, 300, HUD + 330); ctx.fillStyle = s.result === 'SUPER' ? GOLD : LIME; ctx.fillText(txt, 300, HUD + 330);
+  }
+  ctx.restore();
+}
+
+// ====================================================================
+// 4. KROCCO VIDEO MODE
+// ====================================================================
+const kp7LaneBase = laneHit;
+laneHit = function (i, b) {
+  const before = G.hoodDone;
+  const r = kp7LaneBase(i, b);
+  if (G.hoodDone > before && !KP7.flow && !KP7.vm.active) {
+    KP7.vm.lit = true;
+    callout('VIDEO MODE LIT', 'SHOOT THE CROC MOUTH', '#ff9ad8', 2.0);
+  }
+  return r;
+};
+const kp7SaucerBase = saucerHit;
+saucerHit = function (b) {
+  if (KP7.vm.lit && !KP7.vm.active && !G.acid && !KP7.flow) {
+    KP7.vm.lit = false;
+    kp7SaucerBase(b);
+    kp7StartVideo(b);
+    return;
+  }
+  return kp7SaucerBase(b);
+};
+function kp7StartVideo(b) {
+  const v = KP7.vm;
+  v.active = true; v.t = 0; v.x = 300; v.vx = 0; v.items = []; v.spawnT = 0.6; v.flies = 0; v.hits = 0; v.payout = 0; v.speed = 1; v.done = false; v.endT = 0; v.flash = 0;
+  v.ball = b;
+  b.state = 'video'; b.vx = 0; b.vy = 0; b.x = SAUCER.x; b.y = SAUCER.y;
+  callout('KROCCO VIDEO MODE', 'STEER WITH THE FLIPPER BUTTONS', '#ff9ad8', 1.6);
+  Audio.S.mode();
+}
+function kp7VideoUpdate(dt) {
+  const v = KP7.vm;
+  if (!v.active) return;
+  if (G.mode !== 'play') return;
+  const b = v.ball;
+  if (b) { b.state = 'video'; b.x = SAUCER.x; b.y = SAUCER.y; b.vx = 0; b.vy = 0; }
+  if (v.done) {
+    v.endT -= dt;
+    if (v.endT <= 0) kp7EndVideo();
+    return;
+  }
+  v.t += dt;
+  v.speed = 1 + v.t / 8;
+  const left = keys.left || touch.left, right = keys.right || touch.right;
+  const target = (right ? 1 : 0) - (left ? 1 : 0);
+  v.vx = lerp(v.vx, target * 330, Math.min(1, dt * 10));
+  if (bot) { // bot steers toward nearest firefly
+    const f = v.items.find(it => it.kind === 'fly');
+    if (f) v.vx = clamp((f.x - v.x) * 4, -330, 330);
+  }
+  v.x = clamp(v.x + v.vx * dt, 150, 450);
+  v.spawnT -= dt;
+  if (v.spawnT <= 0) {
+    v.spawnT = Math.max(0.28, 0.75 - v.t * 0.025);
+    const heron = Math.random() < 0.38;
+    v.items.push({ kind: heron ? 'heron' : 'fly', x: rand(160, 440), y: -30, vy: (heron ? 190 : 150) * v.speed, ph: rand(0, 6.28), spr: Math.floor(Math.random() * 5) });
+  }
+  const ky = 560;
+  for (const it of v.items) {
+    it.y += it.vy * dt;
+    it.x += Math.sin(v.t * 2 + it.ph) * 30 * dt;
+    if (!it.hit && Math.abs(it.y - ky) < 34 && Math.abs(it.x - v.x) < 40) {
+      it.hit = true;
+      if (it.kind === 'fly') { v.flies++; v.payout += 150000; Audio.S.rock(); }
+      else { v.hits++; v.payout = Math.max(0, v.payout - 100000); v.flash = 1; Audio.S.thump(); }
+    }
+  }
+  v.items = v.items.filter(it => it.y < 760 && !it.hit);
+  v.flash = Math.max(0, v.flash - dt * 3);
+  if (v.t >= 15) {
+    v.done = true; v.endT = 2.2;
+    v.payout += 250000;
+  }
+}
+function kp7EndVideo() {
+  const v = KP7.vm;
+  v.active = false;
+  const b = v.ball; v.ball = null;
+  const pay = Math.round(v.payout);
+  if (pay > 0) { G.score += pay; }
+  if (b) {
+    b.state = 'play'; b.x = SAUCER.x; b.y = SAUCER.y + 40; b.vx = rand(-200, 200); b.vy = 300; b.ejectT = G.time; b.hist.length = 0; b.longHist.length = 0;
+  }
+  G.ballSave = Math.max(G.ballSave, 8);
+  callout('VIDEO MODE ' + fmt(pay), v.flies + ' FIREFLIES · BACK TO THE SWAMP', '#ff9ad8', 2.2);
+  Audio.S.jackpot();
+}
+function kp7DrawVideo() {
+  const v = KP7.vm;
+  if (G.mode === 'play' && !G.acid && KP7.vm.lit && !v.active) {
+    const pulse = 0.5 + 0.5 * Math.sin(G.time * 6);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt('#ff9ad8', SAUCER.x, SAUCER.y + HUD, 40, 0.35 * pulse); ctx.restore();
+    ctx.save(); ctx.textAlign = 'center'; ctx.font = '12px ' + FONT; ctx.fillStyle = '#ffd0ee'; ctx.fillText('VIDEO MODE', SAUCER.x, SAUCER.y + HUD + 52); ctx.restore();
+  }
+  if (!v.active) return;
+  ctx.save();
+  const X = 110, Y = HUD + 250, W = 380, H = 440;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.beginPath(); ctx.roundRect(X + 6, Y + 10, W, H, 22); ctx.fill();
+  const g = ctx.createLinearGradient(0, Y, 0, Y + H); g.addColorStop(0, '#1d4f5a'); g.addColorStop(0.6, '#1b5a48'); g.addColorStop(1, '#0d2e26');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(X, Y, W, H, 22); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.roundRect(X, Y, W, H, 22); ctx.clip();
+  // river flow lines
+  ctx.strokeStyle = 'rgba(180,240,220,0.18)'; ctx.lineWidth = 2;
+  for (let k = 0; k < 7; k++) {
+    const yy = Y + ((v.t * 120 * v.speed + k * 70) % H);
+    ctx.beginPath(); ctx.moveTo(X + 30 + (k % 3) * 110, yy); ctx.lineTo(X + 60 + (k % 3) * 110, yy + 26); ctx.stroke();
+  }
+  // banks
+  ctx.fillStyle = '#1f4a22'; ctx.fillRect(X, Y, 34, H); ctx.fillRect(X + W - 34, Y, 34, H);
+  for (const it of v.items) {
+    const x = it.x, y = Y + 40 + it.y * 0.62;
+    if (it.kind === 'fly') {
+      glowAt('#ffe680', x, y, 16, 0.8);
+      ctx.fillStyle = '#fff6a8'; ctx.beginPath(); ctx.arc(x, y, 6, 0, 6.2832); ctx.fill();
+    } else {
+      const img = IMG['cut' + (it.spr % 5)];
+      ctx.save(); ctx.translate(x, y);
+      // heron: collection sprite tinted pale with a beak
+      if (img) { ctx.globalAlpha = 0.95; ctx.drawImage(img, -24, -24, 48, 48); }
+      ctx.fillStyle = 'rgba(220,230,240,0.35)'; ctx.beginPath(); ctx.arc(0, 0, 26, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = '#ffb13d'; ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(26, 22); ctx.lineTo(6, 18); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+  // Krocco on a lily pad
+  const ky = Y + 40 + 470 * 0.62;
+  kpLilyPad(v.x, ky + 22, 46, '#c9a15a', 0.95);
+  const ki = IMG['cut' + CREW.sel] || IMG.ogbe;
+  if (ki) ctx.drawImage(ki, v.x - 34, ky - 58, 68, 68);
+  if (v.flash > 0) { ctx.fillStyle = 'rgba(255,60,60,' + v.flash * 0.35 + ')'; ctx.fillRect(X, Y, W, H); }
+  ctx.restore();
+  ctx.strokeStyle = '#c9a15a'; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(X, Y, W, H, 22); ctx.stroke();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '24px ' + FONT; ctx.fillStyle = '#ffe08a'; ctx.fillText('KROCCO VIDEO MODE', LW / 2, Y + 28);
+  ctx.font = '15px ' + FONT; ctx.fillStyle = '#dfffee';
+  ctx.fillText('FIREFLIES ' + v.flies + '   HERONS ' + v.hits + '   ' + fmt(v.payout), LW / 2, Y + 56);
+  const left = Math.max(0, 15 - v.t);
+  ctx.fillStyle = '#0e2a24'; ctx.fillRect(X + 50, Y + H - 26, W - 100, 10);
+  ctx.fillStyle = '#b9f26a'; ctx.fillRect(X + 50, Y + H - 26, (W - 100) * left / 15, 10);
+  if (v.done) { ctx.font = '30px ' + FONT; ctx.fillStyle = '#fff6c8'; ctx.fillText('PAYOUT ' + fmt(v.payout), LW / 2, Y + H / 2); }
+  else { ctx.font = '12px ' + FONT; ctx.fillStyle = '#cfe3c0'; ctx.fillText(isTouch ? 'TAP LEFT / RIGHT TO STEER' : 'LEFT / RIGHT TO STEER', LW / 2, Y + 80); }
+  ctx.restore();
+}
+
+// ====================================================================
+// 5. LILY POND UPPER TABLE
+// ====================================================================
+const POND = { cx: 300, cy: 262, rx: 112, ry: 84, pads: [{ x: 252, y: 232 }, { x: 300, y: 212 }, { x: 348, y: 232 }], exitX: 392 };
+KP7.pondFlip = { side: 0, mini: true, pond: true, px: 214, py: 312, len: 50, r0: 8, r1: 5, rest: 0.5, up: -0.5, a: 0.5, w: 0, held: false };
+const POND_RAIL = [[404, 300], [470, 330], [512, 420], [514, 560], [500, 720], [482, 850]];
+const kp7CaptureBase = captureRamp;
+captureRamp = function (b, shot) {
+  kp7CaptureBase(b, shot);
+  if (shot === 'lramp' && !G.acid && b.ramp) b.ramp.toPond = true;
+};
+function kp7EnterPond(b) {
+  b.state = 'pond'; b.pond = true; b.ramp = null;
+  b.x = 300; b.y = 196; b.vx = -40; b.vy = 120;
+  b.pondT = 0; b.hist.length = 0; b.longHist.length = 0;
+  KP7.pond.visits++;
+  Audio.S.lane(1);
+}
+function kp7PondEllipse(b) {
+  const dx = (b.x - POND.cx) / POND.rx, dy = (b.y - POND.cy) / POND.ry;
+  const q = dx * dx + dy * dy;
+  if (q <= 1) return;
+  // exit gap on the right side
+  if (b.x > POND.cx + 60 && b.y > POND.cy + 10) { kp7PondExit(b); return; }
+  const s = Math.sqrt(q);
+  let nx = dx / (POND.rx * s), ny = dy / (POND.ry * s);
+  const nl = Math.hypot(nx, ny) || 1; nx /= nl; ny /= nl;
+  b.x = POND.cx + dx / s * POND.rx * 0.995; b.y = POND.cy + dy / s * POND.ry * 0.995;
+  const vn = b.vx * nx + b.vy * ny;
+  if (vn > 0) { b.vx -= 1.55 * vn * nx; b.vy -= 1.55 * vn * ny; }
+}
+function kp7PondExit(b) {
+  b.state = 'pondrail'; b.pond = false;
+  b.rail = { t: 0, dur: 1.1 };
+  b.vx = 0; b.vy = 0;
+  Audio.S.ramp();
+}
+function kp7StepPondFlipper(h) {
+  const f = KP7.pondFlip;
+  f.held = !!(keys.left || touch.left || keys.right || touch.right || (bot && (botState.flip[0] || botState.flip[1])));
+  const target = f.held ? f.up : f.rest, dir = Math.sign(target - f.a);
+  if (Math.abs(target - f.a) < 1e-4) { f.w = 0; return; }
+  let na = f.a + dir * (f.held ? 26 : 17) * h;
+  if ((dir > 0 && na > target) || (dir < 0 && na < target)) na = target;
+  f.w = (na - f.a) / h; f.a = na;
+}
+function kp7PondPhysics() {
+  const balls = G.balls;
+  if (!balls.some(b => b.state === 'pond')) return;
+  const h = TICK / SUBSTEPS;
+  for (let s = 0; s < SUBSTEPS; s++) {
+    kp7StepPondFlipper(h);
+    for (const b of balls) {
+      if (b.state !== 'pond') continue;
+      b.vy += GRAV * 0.55 * h;
+      b.x += b.vx * h; b.y += b.vy * h;
+      for (let it = 0; it < 2; it++) {
+        kp7PondEllipse(b);
+        if (b.state !== 'pond') break;
+        FLIP_PASS = it;
+        hitFlipper(b, KP7.pondFlip);
+        for (let i = 0; i < 3; i++) {
+          const p = POND.pads[i];
+          const dx = b.x - p.x, dy = b.y - p.y, R = b.r + 13, d2 = dx * dx + dy * dy;
+          if (d2 < R * R) {
+            const d = Math.sqrt(d2) || 1e-6, nx = dx / d, ny = dy / d;
+            b.x = p.x + nx * R; b.y = p.y + ny * R;
+            const vn = b.vx * nx + b.vy * ny;
+            if (vn < 0) { b.vx -= 1.6 * vn * nx; b.vy -= 1.6 * vn * ny; }
+            if (it === 0 && G.time - (p.cool || -9) > 0.25) { p.cool = G.time; kp7PadHit(i, b); }
+          }
+        }
+      }
+      const sp = Math.hypot(b.vx, b.vy); if (sp > 1800) { b.vx *= 1800 / sp; b.vy *= 1800 / sp; }
+      if (b.y > POND.cy + POND.ry + 30) kp7PondExit(b);
+    }
+  }
+}
+function kp7PadHit(i, b) {
+  const P = KP7.pond;
+  Audio.S.bumper(i);
+  if (!P.pads[i]) {
+    P.pads[i] = true;
+    addScore(100000, POND.pads[i].x, POND.pads[i].y - 20, 'LILY');
+  } else addScore(25000);
+  burst(POND.pads[i].x, POND.pads[i].y, LIME, 8, 160);
+  if (P.pads.every(Boolean)) {
+    P.pads = [false, false, false]; P.jackpots++;
+    const v = addScore(1500000, POND.cx, POND.cy + 30, 'POND JACKPOT');
+    G.acidNext = Math.max(G.score + 200000, Math.round(G.acidNext - 300000));
+    callout('POND JACKPOT', fmt(v) + ' · WARP LIT SOONER', CYAN, 2.2);
+    Audio.S.jackpot(); flash(CYAN, 0.35);
+    if (KP7.flow) kp7Harmony(8, 'pond');
+  }
+}
+const kp7PhysicsBase = physicsTick;
+physicsTick = function () {
+  kp7PhysicsBase();
+  kp7PondPhysics();
+};
+const kp7WatchBase = watchdog;
+watchdog = function (b, dt) {
+  if (b.state === 'pond') {
+    b.pondT = (b.pondT || 0) + dt;
+    if (!isFinite(b.x) || !isFinite(b.y)) { b.x = 300; b.y = 262; b.vx = 0; b.vy = 0; }
+    if (b.pondT > 14) kp7PondExit(b);
+    return;
+  }
+  if (b.state === 'pondrail' || b.state === 'video' || b.state === 'flowcatch') return;
+  if (KP7.flow && b.y > TH + 10 && b.x < 541) { kp7FlowCatch(b); return; }
+  return kp7WatchBase(b, dt);
+};
+function kp7PondUpdate(dt) {
+  // left ramp finishes → pond
+  for (const b of G.balls) {
+    if (b.toPondPending && b.state === 'play') { b.toPondPending = false; kp7EnterPond(b); }
+    if (b.state === 'ramp' && b.ramp && b.ramp.toPond) b.toPondPending = true;
+    if (b.state === 'pondrail') {
+      const r = b.rail; r.t += dt / r.dur;
+      const p = pathPoint(POND_RAIL, Math.min(1, r.t)); b.x = p[0]; b.y = p[1];
+      if (r.t >= 1) { b.state = 'play'; b.rail = null; b.vx = -60; b.vy = 420; b.hist.length = 0; b.longHist.length = 0; }
+    }
+  }
+}
+let KP7_POND_LAYER = null;
+function kp7PondLayer() {
+  if (KP7_POND_LAYER) return KP7_POND_LAYER;
+  const c = document.createElement('canvas'); c.width = 600; c.height = 640;
+  const prev = ctx; ctx = c.getContext('2d');
+  try { kp7DrawPondStatic(); } finally { ctx = prev; }
+  KP7_POND_LAYER = c; return c;
+}
+function kp7DrawPond() {
+  if (G.acid) return;
+  const onPond = G.balls.some(b => b.state === 'pond');
+  ctx.drawImage(kp7PondLayer(), 150, 330, 400, 720, 150, 330, 400, 720);
+  if (onPond) { ctx.save(); ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(POND.cx, POND.cy + HUD, POND.rx + 6, POND.ry + 6, 0, 0, 6.2832); ctx.stroke(); ctx.restore(); }
+  POND.pads.forEach((p, i) => { if (KP7.pond.pads[i]) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt('#ffe680', p.x, p.y + HUD, 26, 0.6); ctx.restore(); } });
+  v5DrawFlipper(KP7.pondFlip, true);
+  for (const b of G.balls) if (b.state === 'pond' || b.state === 'pondrail') drawBall(b);
+}
+function kp7DrawPondStatic() {
+  if (G.acid) return;
+  const onPond = false;
+  ctx.save();
+  const cx = POND.cx, cy = POND.cy + HUD;
+  ctx.globalAlpha = onPond ? 0.96 : 0.62;
+  // raised pond deck
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(cx + 5, cy + 9, POND.rx + 8, POND.ry + 8, 0, 0, 6.2832); ctx.fill();
+  const g = ctx.createRadialGradient(cx, cy - 20, 10, cx, cy, POND.rx);
+  g.addColorStop(0, '#2f8f86'); g.addColorStop(0.7, '#1d5f5a'); g.addColorStop(1, '#0f3533');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy, POND.rx + 6, POND.ry + 6, 0, 0, 6.2832); ctx.fill();
+  ctx.strokeStyle = onPond ? '#ffe08a' : '#8fb8a0'; ctx.lineWidth = 3; ctx.stroke();
+  // exit gap marker
+  ctx.strokeStyle = '#bfffe8'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.ellipse(cx, cy, POND.rx + 6, POND.ry + 6, 0, 0.15, 0.75); ctx.stroke();
+  POND.pads.forEach((p, i) => {
+    const lit = KP7.pond.pads[i];
+    if (lit) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; glowAt('#ffe680', p.x, p.y + HUD, 26, 0.6); ctx.restore(); }
+    kpLilyPad(p.x, p.y + HUD, 15, lit ? '#ffe08a' : '#2f6b3a', 1);
+  });
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center'; ctx.font = '11px ' + FONT; ctx.fillStyle = 'rgba(230,255,240,0.85)';
+  ctx.fillText('LILY POND', cx - 30, cy + POND.ry - 6);
+  ctx.restore();
+  // habitrail
+  ctx.save(); ctx.strokeStyle = 'rgba(200,220,230,0.55)'; ctx.lineWidth = 3;
+  ctx.beginPath(); POND_RAIL.forEach(([x, y], i) => { if (i) ctx.lineTo(x, y + HUD); else ctx.moveTo(x, y + HUD); }); ctx.stroke();
+  ctx.restore();
+}
+
+
+// ====================================================================
+// 2. MIDI + STEMS EXPORT (+ note event log)
+// ====================================================================
+const KP7_SRC = { bumper: 'bumpers', drop: 'targets', punch: 'targets', flip: 'flippers', sling: 'slings', spin: 'spinner', lane: 'lanes', saucer: 'warp', jackpot: 'warp', catch: 'lanes' };
+function kp7LogNote(kind, midi, vel, t, flow) {
+  KP7.log.push({ t: Math.max(0, t), midi: Math.round(midi), vel: clamp(vel || 0.6, 0.05, 1), src: KP7_SRC[kind] || 'lanes', kind, flow: !!flow });
+  if (KP7.log.length > 6000) KP7.log.splice(0, 1000);
+}
+// record every tuned-table note with its MIDI pitch
+const kp7PlayNoteBase = kp6PlayNote;
+kp6PlayNote = function (kind, degreeHint) {
+  const before = KP6.noteLog.length;
+  const lastT = before ? KP6.noteLog[before - 1].t : -1;
+  const r = kp7PlayNoteBase(kind, degreeHint);
+  const n = KP6.noteLog[KP6.noteLog.length - 1];
+  if (!n || (KP6.noteLog.length === before && n.t === lastT)) return r;
+  const midi = Math.round(69 + 12 * Math.log2(n.freq / 440));
+  const t = KP7.logT0 ? (performance.now() - KP7.logT0) / 1000 : 0;
+  if (KP7.flow) {
+    // replace harsh character: flow uses gentle notes in the 432-based scale
+    kp7FlowNote(kind, kp7FlowMidi(degreeHint != null ? degreeHint : KP6.stepIdx, kind === 'flip' ? -1 : 0), n.vol);
+  } else {
+    kp7LogNote(kind, midi, n.vol, t, false);
+  }
+  return r;
+};
+
+function kp7Bpm() { return KP7.flowLog ? KP7_FLOW_BPM : 108; }
+function kp7SessionNotes() {
+  return KP7.log.slice();
+}
+// groove events (bass + drums) reconstructed from the swamp groove pattern, placed on absolute time
+function kp7GrooveEvents(dur) {
+  const bass = [], drums = [];
+  if (KP7.flowLog) return { bass, drums };
+  const bpm = 86, beat = 60 / bpm;
+  const roots = [38, 34, 31, 33];
+  for (let bar = 0; bar * 4 * beat < dur; bar++) {
+    const t0 = bar * 4 * beat, rf = roots[Math.floor(bar / 2) % 4];
+    [[0, 1, 0], [1.5, 0.5, 0], [2, 1, 0], [2.75, 0.5, 0], [3.5, 0.5, 1]].forEach(([b, d, fifth]) => {
+      const t = t0 + b * beat; if (t < dur) bass.push({ t, midi: rf + (fifth ? 7 : 0), dur: d * beat * 0.95, vel: 0.8 });
+    });
+    [0, 2.5].forEach(b => { const t = t0 + b * beat; if (t < dur) drums.push({ t, midi: 36, dur: 0.2, vel: 0.9 }); });
+    [1, 3].forEach(b => { const t = t0 + b * beat; if (t < dur) drums.push({ t, midi: 37, dur: 0.1, vel: 0.6 }); });
+    for (let e8 = 0; e8 < 8; e8++) { const t = t0 + e8 * beat / 2; if (t < dur) drums.push({ t, midi: 42, dur: 0.05, vel: e8 % 2 ? 0.35 : 0.5 }); }
+  }
+  return { bass, drums };
+}
+function kp7VLQ(n) { const out = [n & 0x7f]; n >>= 7; while (n > 0) { out.unshift((n & 0x7f) | 0x80); n >>= 7; } return out; }
+function kp7MidiTrack(events, name) {
+  // events: {tick, data:[...]} ; sorted
+  const bytes = [];
+  const meta = (type, data) => { bytes.push(0x00, 0xff, type, ...kp7VLQ(data.length), ...data); };
+  if (name) meta(0x03, [...name].map(c => c.charCodeAt(0)));
+  events.sort((a, b) => a.tick - b.tick || (a.order || 0) - (b.order || 0));
+  let last = 0;
+  for (const e of events) { bytes.push(...kp7VLQ(Math.max(0, e.tick - last)), ...e.data); last = e.tick; }
+  bytes.push(0x00, 0xff, 0x2f, 0x00);
+  const head = [0x4d, 0x54, 0x72, 0x6b, (bytes.length >>> 24) & 255, (bytes.length >>> 16) & 255, (bytes.length >>> 8) & 255, bytes.length & 255];
+  return [...head, ...bytes];
+}
+function kp7BuildMidi() {
+  const PPQ = 480, bpm = kp7Bpm();
+  const notes = kp7SessionNotes();
+  const grid = (60 / bpm) / (KP7.flowLog ? 2 : 4); // same grid used live: 16ths at 108, 8ths in flow
+  const toTick = (sec) => Math.round(sec * bpm / 60 * PPQ);
+  const q = (sec) => Math.round(sec / grid) * grid;
+  let dur = 4;
+  for (const n of notes) dur = Math.max(dur, n.t + 1);
+  const tempo = Math.round(60e6 / bpm);
+  const tempoTrack = kp7MidiTrack([{ tick: 0, data: [0xff, 0x51, 0x03, (tempo >> 16) & 255, (tempo >> 8) & 255, tempo & 255] }, { tick: 0, data: [0xff, 0x58, 0x04, 4, 2, 24, 8] }], 'Krocco Pinball');
+  const tracks = [tempoTrack];
+  const order = [['bumpers', 0], ['targets', 1], ['flippers', 2], ['slings', 3], ['spinner', 4], ['lanes', 5], ['warp', 6]];
+  for (const [src, ch] of order) {
+    const ev = [];
+    for (const n of notes) if (n.src === src) {
+      const t = q(n.t), on = toTick(t), off = toTick(t + Math.max(grid, 0.12));
+      const vel = Math.max(1, Math.min(127, Math.round(n.vel * 127)));
+      ev.push({ tick: on, order: 1, data: [0x90 | ch, n.midi & 127, vel] });
+      ev.push({ tick: off, order: 0, data: [0x80 | ch, n.midi & 127, 0] });
+    }
+    tracks.push(kp7MidiTrack(ev, src));
+  }
+  const gv = kp7GrooveEvents(dur);
+  const bassEv = [];
+  for (const b of gv.bass) { bassEv.push({ tick: toTick(b.t), order: 1, data: [0x97, b.midi, Math.round(b.vel * 127)] }); bassEv.push({ tick: toTick(b.t + b.dur), order: 0, data: [0x87, b.midi, 0] }); }
+  tracks.push(kp7MidiTrack(bassEv, 'groove bass'));
+  const drumEv = [];
+  for (const d of gv.drums) { drumEv.push({ tick: toTick(d.t), order: 1, data: [0x99, d.midi, Math.round(d.vel * 127)] }); drumEv.push({ tick: toTick(d.t + d.dur), order: 0, data: [0x89, d.midi, 0] }); }
+  tracks.push(kp7MidiTrack(drumEv, 'groove drums'));
+  const n = tracks.length;
+  const head = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, (n >> 8) & 255, n & 255, (PPQ >> 8) & 255, PPQ & 255];
+  const all = [...head]; for (const t of tracks) all.push(...t);
+  return new Blob([new Uint8Array(all)], { type: 'audio/midi' });
+}
+
+// ---- offline stem rendering
+function kp7Wav(buf, sr) {
+  const len = buf.length;
+  const ab = new ArrayBuffer(44 + len * 2), dv = new DataView(ab);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); dv.setUint32(4, 36 + len * 2, true); w(8, 'WAVE'); w(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  w(36, 'data'); dv.setUint32(40, len * 2, true);
+  for (let i = 0; i < len; i++) { const v = Math.max(-0.98, Math.min(0.98, Math.tanh(buf[i]))); dv.setInt16(44 + i * 2, Math.floor(v * 32767), true); }
+  return new Blob([ab], { type: 'audio/wav' });
+}
+function kp7RenderStems() {
+  const sr = 22050, bpm = kp7Bpm();
+  const notes = kp7SessionNotes();
+  let dur = 4; for (const n of notes) dur = Math.max(dur, n.t + 2);
+  dur = Math.min(dur, 600);
+  const len = Math.floor(sr * dur);
+  const table = new Float32Array(len), groove = new Float32Array(len), amb = new Float32Array(len);
+  const grid = (60 / bpm) / (KP7.flowLog ? 2 : 4);
+  const hz = (m) => (KP7.flowLog ? 432 : 440) * Math.pow(2, (m - 69) / 12);
+  for (const n of notes) {
+    const t = Math.round(n.t / grid) * grid;
+    const s0 = Math.floor(t * sr);
+    const nd = KP7.flowLog ? 1.8 : 0.24;
+    const nl = Math.min(len - s0, Math.floor(nd * sr));
+    const f = hz(n.midi);
+    for (let i = 0; i < nl; i++) {
+      const tt = i / sr, att = Math.min(1, tt / (KP7.flowLog ? 0.04 : 0.012)), dec = Math.exp(-tt / (nd * 0.45));
+      const ph = (f * tt) % 1;
+      const s = n.kind === 'flip' || n.kind === 'spin' || KP7.flowLog ? Math.sin(2 * Math.PI * ph) : 4 * Math.abs(ph - 0.5) - 1;
+      table[s0 + i] += s * n.vel * 0.5 * att * dec;
+    }
+  }
+  const gv = kp7GrooveEvents(dur);
+  for (const b of gv.bass) {
+    const s0 = Math.floor(b.t * sr), nl = Math.min(len - s0, Math.floor(b.dur * sr)), f = 440 * Math.pow(2, (b.midi - 69) / 12);
+    for (let i = 0; i < nl; i++) { const tt = i / sr; groove[s0 + i] += Math.tanh(1.6 * Math.sin(2 * Math.PI * f * tt)) * 0.28 * Math.exp(-3.2 * tt); }
+  }
+  let seed = 7; const R = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 * 2 - 1; };
+  for (const d of gv.drums) {
+    const s0 = Math.floor(d.t * sr), nl = Math.min(len - s0, Math.floor(0.3 * sr));
+    for (let i = 0; i < nl; i++) {
+      const tt = i / sr;
+      if (d.midi === 36) groove[s0 + i] += Math.sin(2 * Math.PI * (48 + 70 * Math.exp(-28 * tt)) * tt) * 0.5 * Math.exp(-9 * tt) * d.vel;
+      else if (d.midi === 37) groove[s0 + i] += (R() * 0.5 + Math.sin(2 * Math.PI * 1750 * tt) * 0.5) * 0.25 * Math.exp(-45 * tt) * d.vel;
+      else groove[s0 + i] += R() * 0.12 * Math.exp(-60 * tt) * d.vel;
+    }
+  }
+  // ambience: flow drones or night-swamp air
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    const tt = i / sr;
+    lp += 0.05 * (R() - lp);
+    if (KP7.flowLog) {
+      const C4 = 432 * Math.pow(2, -9 / 12);
+      amb[i] = (Math.sin(2 * Math.PI * C4 / 2 * tt) * 0.18 + Math.sin(2 * Math.PI * 396 * tt) * 0.05 + Math.sin(2 * Math.PI * 528 * tt) * 0.04) * (0.7 + 0.3 * Math.sin(tt * 0.3)) + lp * 0.25;
+    } else amb[i] = lp * 0.35;
+  }
+  return { table: kp7Wav(table, sr), groove: kp7Wav(groove, sr), ambience: kp7Wav(amb, sr) };
+}
+// minimal ZIP (stored)
+function kp7Crc32(u8) {
+  let c, crc = 0xffffffff;
+  for (let i = 0; i < u8.length; i++) { c = (crc ^ u8[i]) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+async function kp7Zip(files) {
+  const enc = new TextEncoder();
+  const parts = [], central = [];
+  let offset = 0;
+  for (const f of files) {
+    const data = new Uint8Array(await f.blob.arrayBuffer());
+    const name = enc.encode(f.name);
+    const crc = kp7Crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0, true); lh.setUint16(8, 0, true); lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0, true); ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true);
+    ch.setUint32(42, offset, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    offset += 30 + name.length + data.length;
+  }
+  let cdSize = 0; for (const c of central) cdSize += c.length;
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+async function kp7BuildStems() {
+  const base = kp7FileBase();
+  const s = kp7RenderStems();
+  return kp7Zip([
+    { name: base + '-table-notes.wav', blob: s.table },
+    { name: base + '-groove.wav', blob: s.groove },
+    { name: base + '-ambience.wav', blob: s.ambience },
+    { name: base + '.mid', blob: kp7BuildMidi() },
+  ]);
+}
+async function kp7ExportMidi(share) {
+  KP7.exportStatus = 'WRITING MIDI…';
+  const blob = kp7BuildMidi(); KP7.midiBlob = blob;
+  const name = kp7FileBase() + '.mid';
+  const r = share ? await kp7ShareOrDownload(blob, name, 'Krocco Pinball MIDI') : (kp7Download(blob, name) ? 'downloaded' : 'failed');
+  KP7.exportStatus = (r === 'shared' ? 'SHARED ' : 'SAVED ') + name.toUpperCase() + ' · DROP INTO YOUR MPC OR DAW';
+  return blob;
+}
+async function kp7ExportStems(share) {
+  KP7.exportStatus = 'RENDERING STEMS…';
+  await new Promise(r => setTimeout(r, 30));
+  const blob = await kp7BuildStems(); KP7.stemsBlob = blob;
+  const name = kp7FileBase() + '-stems.zip';
+  const r = share ? await kp7ShareOrDownload(blob, name, 'Krocco Pinball Stems') : (kp7Download(blob, name) ? 'downloaded' : 'failed');
+  KP7.exportStatus = (r === 'shared' ? 'SHARED ' : 'SAVED ') + name.toUpperCase() + ' · DROP INTO YOUR MPC OR DAW';
+  return blob;
+}
+
+// game over export buttons (under the song button)
+const KP7_MIDI_BTN = { x: 96, y: HUD + 1052, w: 196, h: 34 };
+const KP7_STEMS_BTN = { x: 308, y: HUD + 1052, w: 196, h: 34 };
+function kp7GameOverVisible() { return G.mode === 'scores' && !G.menuBoard && G.lastScore > 0 && !CARD.preview && !KP6.songOpen && !KP7.lockerOpen; }
+function kp7DrawExportButtons() {
+  if (!kp7GameOverVisible()) return;
+  kp7Btn(KP7_MIDI_BTN, 'EXPORT MIDI', '#2c1b0e', '#1a0f06', '#ffe08a', 15);
+  kp7Btn(KP7_STEMS_BTN, 'EXPORT STEMS', '#2c1b0e', '#1a0f06', '#ffe08a', 15);
+  ctx.save(); ctx.textAlign = 'center'; ctx.font = '11px ' + FONT; ctx.fillStyle = '#cfe3c0';
+  ctx.fillText(KP7.exportStatus || 'DROP INTO YOUR MPC OR DAW', LW / 2, HUD + 1098); ctx.restore();
+}
+
+
+// ====================================================================
+// MENU: Flow Mode + Locker buttons, XP bar, locker screen
+// ====================================================================
+Object.assign(PLAY_BTN, { x: 40, y: HUD + 690, w: 250, h: 70 });
+const KP7_FLOW_BTN = { x: 310, y: HUD + 690, w: 250, h: 70 };
+const KP7_LOCKER_BTN = { x: 16, y: HUD + 1006, w: 92, h: 32 };
+Object.assign(KP6_WEEKLY_CREDIT, { x: 118, y: HUD + 1007, w: 466, h: 30 });
+const KP7_LOCK_CLOSE = { x: 200, y: HUD + 1000, w: 200, h: 50 };
+
+function kp7DrawMenuExtras() {
+  if (G.mode !== 'title' && G.mode !== 'attract') return;
+  if (KP7.lockerOpen) return;
+  // menu Krocco cosmetic
+  const mi = kp7MenuImg();
+  if (mi && (G.mode === 'title')) {
+    const bob = Math.sin(G.time * 1.5) * 5, cx = LW / 2, cy = HUD + 196 + bob;
+    const h = 270, w = h * mi.width / mi.height;
+    ctx.save(); ctx.drawImage(mi, cx - w / 2, cy - h / 2, w, h); ctx.restore();
+  }
+  const r = KP7_FLOW_BTN, t = G.time;
+  // redraw the narrowed PLAY button so its label fits
+  {
+    const q = PLAY_BTN;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.roundRect(q.x + 3, q.y + 7, q.w, q.h, q.h / 2); ctx.fill();
+    const pg = ctx.createLinearGradient(q.x, q.y, q.x, q.y + q.h); pg.addColorStop(0, '#b8f08a'); pg.addColorStop(0.5, '#6cc24a'); pg.addColorStop(1, '#2f7d36');
+    ctx.fillStyle = pg; ctx.beginPath(); ctx.roundRect(q.x, q.y, q.w, q.h, q.h / 2); ctx.fill();
+    ctx.strokeStyle = '#f3e2b0'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.font = '44px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 7; ctx.strokeStyle = '#14300f';
+    ctx.strokeText('PLAY', q.x + q.w / 2, q.y + q.h / 2 + 2); ctx.fillStyle = '#fffbe6'; ctx.fillText('PLAY', q.x + q.w / 2, q.y + q.h / 2 + 2);
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.roundRect(r.x + 3, r.y + 7, r.w, r.h, r.h / 2); ctx.fill();
+  const g = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h); g.addColorStop(0, '#9fe8dc'); g.addColorStop(0.5, '#3fb0a8'); g.addColorStop(1, '#1d5f6a');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, r.h / 2); ctx.fill();
+  ctx.strokeStyle = '#f3e2b0'; ctx.lineWidth = 4; ctx.stroke();
+  ctx.font = '34px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 6; ctx.strokeStyle = '#0a2a2a';
+  ctx.strokeText('FLOW MODE', r.x + r.w / 2, r.y + r.h / 2 + 2); ctx.fillStyle = '#fffbe6'; ctx.fillText('FLOW MODE', r.x + r.w / 2, r.y + r.h / 2 + 2);
+  ctx.restore();
+  kp7Btn(KP7_LOCKER_BTN, 'LOCKER', '#2c1b0e', '#1a0f06', '#ffe08a', 14);
+  // XP progress bar
+  const y = HUD + 1050;
+  const cur = kp7XpForLevel(KP7.level), nxt = kp7XpForLevel(KP7.level + 1);
+  const k = clamp((KP7.xp - cur) / Math.max(1, nxt - cur), 0, 1);
+  ctx.save();
+  ctx.fillStyle = 'rgba(8,26,22,0.86)'; ctx.beginPath(); ctx.roundRect(110, y, 380, 26, 13); ctx.fill();
+  ctx.strokeStyle = '#c9a15a'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = '#b9f26a'; ctx.beginPath(); ctx.roundRect(114, y + 4, Math.max(10, 372 * k), 18, 9); ctx.fill();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '13px ' + FONT; ctx.fillStyle = '#0b2010';
+  ctx.fillText('SWAMP LEVEL ' + KP7.level + '  ·  ' + Math.floor(KP7.xp - cur) + ' / ' + (nxt - cur) + ' XP', 300, y + 14);
+  ctx.restore();
+}
+
+function kp7LockerItems(cat) { return KP7_UNLOCKS.filter(u => u.cat === cat); }
+function kp7LockerRect(i) { const col = i % 3, row = Math.floor(i / 3); return { x: 50 + col * 170, y: HUD + 330 + row * 150, w: 160, h: 136 }; }
+function kp7DrawLocker() {
+  if (!KP7.lockerOpen) return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(3,10,8,0.94)'; ctx.fillRect(0, 0, LW, LH);
+  kpWoodPanel(30, HUD + 60, LW - 60, 920, 18);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = '40px ' + FONT; ctx.fillStyle = '#ffe08a'; ctx.fillText('LOCKER', LW / 2, HUD + 110);
+  ctx.font = '14px ' + FONT; ctx.fillStyle = '#d9f7c8';
+  ctx.fillText('SWAMP LEVEL ' + KP7.level + ' · ' + KP7.xp + ' XP · LOOKS ONLY, NO GAMEPLAY PERKS', LW / 2, HUD + 146);
+  KP7_CATS.forEach(([c, label], i) => {
+    const r = { x: 40 + i * 132, y: HUD + 170, w: 124, h: 40 };
+    kp7Btn(r, label, KP7.lockerTab === i ? '#3f8a42' : '#1d4a44', '#0a2422', '#ffe6a8', 14);
+  });
+  const cat = KP7_CATS[KP7.lockerTab][0];
+  kp7LockerItems(cat).forEach((u, i) => {
+    const r = kp7LockerRect(i);
+    const un = KP7.level >= u.lvl, eq = KP7.equip[cat] === u.id;
+    ctx.fillStyle = eq ? 'rgba(185,242,106,0.22)' : 'rgba(8,26,22,0.9)';
+    ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 12); ctx.fill();
+    ctx.strokeStyle = eq ? '#b9f26a' : '#c9a15a'; ctx.lineWidth = eq ? 3 : 1.5; ctx.stroke();
+    const cx = r.x + r.w / 2, cy = r.y + 52;
+    ctx.save(); if (!un) ctx.globalAlpha = 0.35;
+    if (cat === 'ball') {
+      const cols = KP7_BALL[u.id] || ['#ffffff', '#c8ccd4', '#6a7080'];
+      const g = ctx.createRadialGradient(cx - 10, cy - 12, 3, cx, cy, 30); g.addColorStop(0, cols[0]); g.addColorStop(0.5, cols[1]); g.addColorStop(1, cols[2]);
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 30, 0, 6.2832); ctx.fill();
+    } else if (cat === 'flip') {
+      ctx.fillStyle = KP7_FLIP[u.id] || LIME; ctx.beginPath(); ctx.roundRect(cx - 44, cy - 12, 88, 24, 12); ctx.fill();
+    } else if (cat === 'light') {
+      ctx.fillStyle = KP7_LIGHT[u.id] ? KP7_LIGHT[u.id].replace(/[\d.]+\)$/, '0.95)') : '#3f8a42';
+      ctx.beginPath(); ctx.arc(cx, cy, 30, 0, 6.2832); ctx.fill();
+    } else {
+      const im = u.id === 'ogbe' ? IMG.ogbe : u.id === 'weekly' ? KP6.weeklyCapImg : IMG[u.id];
+      if (im) ctx.drawImage(im, cx - 34, cy - 36, 68, 68);
+    }
+    ctx.restore();
+    ctx.font = '13px ' + FONT; ctx.fillStyle = un ? '#fffbe6' : '#8a9678';
+    fitFont(ctx, u.name, 13, r.w - 10); ctx.fillText(u.name, cx, r.y + 104);
+    ctx.font = '11px ' + FONT; ctx.fillStyle = eq ? '#b9f26a' : un ? '#cfe3c0' : '#ffb13d';
+    ctx.fillText(eq ? 'EQUIPPED' : un ? 'TAP TO EQUIP' : 'LEVEL ' + u.lvl, cx, r.y + 122);
+  });
+  ctx.restore();
+  kp7Btn(KP7_LOCK_CLOSE, 'CLOSE', '#2c1b0e', '#1a0f06', '#f6e7bf', 18);
+}
+function kp7LockerPointer(x, y) {
+  if (inRect(KP7_LOCK_CLOSE, x, y)) { KP7.lockerOpen = false; return true; }
+  for (let i = 0; i < 4; i++) { const r = { x: 40 + i * 132, y: HUD + 170, w: 124, h: 40 }; if (inRect(r, x, y)) { KP7.lockerTab = i; Audio.S.tick(); return true; } }
+  const cat = KP7_CATS[KP7.lockerTab][0];
+  const items = kp7LockerItems(cat);
+  for (let i = 0; i < items.length; i++) if (inRect(kp7LockerRect(i), x, y)) {
+    const u = items[i];
+    if (KP7.level >= u.lvl) { KP7.equip[cat] = u.id; kp7SaveProgress(); Audio.S.tick(); }
+    return true;
+  }
+  return true;
+}
+
+// ====================================================================
+// lifecycle hooks
+// ====================================================================
+const kp7StartGameBase = startGame;
+startGame = function () {
+  const flow = KP7.flowPending; KP7.flowPending = false;
+  KP7.flow = flow; KP7.lockerOpen = false; KP7.exportStatus = '';
+  KP7.log = []; KP7.logT0 = performance.now(); KP7.flowLog = flow;
+  KP7.milestones = 0;
+  KP7.vm.active = false; KP7.vm.lit = false; KP7.vm.ball = null;
+  KP7.pond.pads = [false, false, false];
+  KP7.ss.result = ''; KP7.ss.resultT = 0; KP7.ss.armed = false;
+  const r = kp7StartGameBase();
+  if (flow) {
+    KP7.flowOn = true; KP7.harmony = 40; KP7.peak = 40; KP7.flowT = 0; KP7.rallyT = 0; KP7.catches = 0; KP7.nudges = 0; KP7.gentle = 0; KP7.lastShot = ''; KP7.shotVariety = new Set();
+    KP7.submitted = false;
+    G.ballsPerGame = 99;
+    kp7MusicLevel(0.0001); kp7BusLevel(0.0);
+    kp7StartDrones();
+    FX.callouts.length = 0;
+    kp7FetchFlow();
+  } else {
+    kp7MusicLevel(0.32); kp7BusLevel(1);
+  }
+  return r;
+};
+const kp7GameOverBase = gameOver;
+gameOver = function () {
+  if (KP7.flow) { kp7EndFlow(); return; }
+  const r = kp7GameOverBase();
+  kp7AwardXP(false);
+  return r;
+};
+// voice: flow is silent unless soft voice option is on
+if (typeof kp4Say === 'function') {
+  const kp7SayBase = kp4Say;
+  kp4Say = function (key) {
+    if (KP7.flow && !KP7.softVoice) return;
+    return kp7SayBase(key);
+  };
+}
+
+const kp7UpdateBase = update;
+update = function (dt) {
+  // video mode freezes the table
+  kp7UpdateBase(dt);
+  if (KP7.vm.active && G.mode === 'play') kp7VideoUpdate(dt);
+  kp7PondUpdate(dt);
+  kp7FlowUpdate(dt);
+  const s = KP7.ss;
+  if (s.resultT > 0) s.resultT -= dt;
+  if (s.armed) { s.armT -= dt; if (s.armT <= 0) s.armed = false; }
+  if (shooterBall() && plunge.held) { s.rotT += dt; if (s.rotT > 0.8) { s.rotT = 0; s.lit = (s.lit + 1) % 3; } }
+  // video ball safety
+  if (KP7.vm.active && KP7.vm.ball) { KP7.vm.ball.state = 'video'; }
+};
+
+// pause toggle helper for flow
+function kp7TogglePause() { if (G.mode === 'play') G.mode = 'paused'; else if (G.mode === 'paused') G.mode = 'play'; keys.left = keys.right = keys.plunge = false; }
+
+function kp7Pointer(x, y) {
+  if (KP7.lockerOpen) return kp7LockerPointer(x, y);
+  if (G.mode === 'flowend') {
+    if (KP6.songOpen) return false;
+    if (inRect(KP7_FE_AGAIN, x, y)) { kp7StartFlow(); return true; }
+    if (inRect(KP7_FE_MENU, x, y)) { kp7LeaveFlow(); return true; }
+    if (inRect(KP7_FE_MIDI, x, y)) { kp7ExportMidi(true); return true; }
+    if (inRect(KP7_FE_STEMS, x, y)) { kp7ExportStems(true); return true; }
+    if (inRect(KP7_FE_SONG, x, y)) { KP6.songOpen = true; KP6.songStatus = ''; return true; }
+    return true;
+  }
+  if (kp7FlowActive()) {
+    if (inRect(KP7_FLOW_PAUSE, x, y)) { kp7TogglePause(); return true; }
+    if (inRect(KP7_FLOW_END, x, y)) { kp7EndFlow(); return true; }
+    if (inRect(KP7_FLOW_HP, x, y)) { KP7.headphones = !KP7.headphones; kp7SetBinaural(KP7.headphones); return true; }
+    if (inRect(KP7_FLOW_VOICE, x, y)) { KP7.softVoice = !KP7.softVoice; return true; }
+    return false;
+  }
+  if ((G.mode === 'title' || G.mode === 'attract') && !KP5.boardOpen && !RULES.open) {
+    if (inRect(KP7_FLOW_BTN, x, y)) { Audio.init(); kp7StartFlow(); return true; }
+    if (inRect(KP7_LOCKER_BTN, x, y)) { KP7.lockerOpen = true; Audio.S.tick(); return true; }
+  }
+  if (kp7GameOverVisible()) {
+    if (inRect(KP7_MIDI_BTN, x, y)) { kp7ExportMidi(true); return true; }
+    if (inRect(KP7_STEMS_BTN, x, y)) { kp7ExportStems(true); return true; }
+  }
+  return false;
+}
+canvas.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) { const [x, y] = toLogical(t); if (kp7Pointer(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); } }
+}, { passive: false, capture: true });
+canvas.addEventListener('mousedown', e => {
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) / VS, y = (e.clientY - r.top) / VS;
+  if (kp7Pointer(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+window.addEventListener('keydown', e => {
+  if (KP7.lockerOpen && (e.code === 'Escape' || e.code === 'Enter')) { KP7.lockerOpen = false; e.preventDefault(); e.stopImmediatePropagation(); return; }
+  if (G.mode === 'flowend' && (e.code === 'Escape')) { kp7LeaveFlow(); e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+
+const kp7RenderBase = render;
+render = function (dt) {
+  kp7RenderBase(dt);
+  kp7DrawLighting();
+  if (!G.acid && (G.mode === 'play' || G.mode === 'paused' || G.mode === 'bonus')) {
+    kp7DrawPond();
+    kp7DrawSkillShot();
+    kp7DrawVideo();
+  }
+  kp7DrawFlow();
+  kp7DrawMenuExtras();
+  kp7DrawExportButtons();
+  kp7DrawFlowEnd();
+  kp7DrawLocker();
+  // progression summary on game over
+  if (kp7GameOverVisible()) {
+    ctx.save(); ctx.textAlign = 'center'; ctx.font = '12px ' + FONT; ctx.fillStyle = '#ffe08a';
+    const un = KP7.unlockedNow.length ? ' · UNLOCKED ' + KP7.unlockedNow.map(u => u.name).join(', ') : '';
+    fitFont(ctx, 'SWAMP LEVEL ' + KP7.level + ' · +' + KP7.lastXpGain + ' XP' + un, 12, 560);
+    ctx.fillText('SWAMP LEVEL ' + KP7.level + ' · +' + KP7.lastXpGain + ' XP' + un, LW / 2, HUD + 962);
+    ctx.restore();
+  }
+};
+// flow end shouldn't auto-return; tickScreens only handles known modes.
+
+if (window.KP) {
+  window.KP.kp7 = KP7;
+  window.KP.startFlow = kp7StartFlow;
+  window.KP.endFlow = kp7EndFlow;
+  window.KP.buildMidi = kp7BuildMidi;
+  window.KP.buildStems = kp7BuildStems;
+  window.KP.renderStems = kp7RenderStems;
+  window.KP.flowPlausible = kp7FlowPlausible;
+  window.KP.startVideo = () => { const b = G.balls.find(b => b.state === 'play' || b.state === 'held'); if (b) kp7StartVideo(b); };
+  window.KP.plungerRelease = (p, tap) => plungerRelease(p, tap);
+  window.KP.enterPond = () => { const b = G.balls.find(b => b.state === 'play'); if (b) kp7EnterPond(b); };
+  window.KP.POND = POND;
+  window.KP.progress = () => ({ xp: KP7.xp, level: KP7.level, equip: { ...KP7.equip } });
+}
+
 loadChallenge();
 loadAssets().then(() => { resize(); G.mode = 'title'; G.modeT = 0; });
 requestAnimationFrame(frame);
