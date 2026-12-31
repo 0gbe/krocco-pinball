@@ -1,0 +1,85 @@
+{
+  "v": 1,
+  "updates": [
+    {
+      "id": "u7b-2026-12-31",
+      "date": "2026-12-31",
+      "title": "High score saving fix + polish",
+      "bullets": [
+        "Fixed high scores not saving: every finished game can now be saved to the global board, and big legit scores are no longer rejected.",
+        "Saves are checked after writing and retried, and unsent scores are kept on your device and sent later.",
+        "The board now says SAVED or COULDN'T SAVE, RETRYING so you know what happened.",
+        "Game-over buttons are in two clean rows: Share / Download / Post on X, then Export Song / MIDI / Stems.",
+        "The ALL TIME tab is no longer covered by a Krocco picture.",
+        "Offline, the board shows the last online scores plus this device's own scores, with no placeholder names.",
+        "MIDI and stems exports now cover the same last 30 seconds as the song (the full Flow session, up to 10 minutes)."
+      ]
+    },
+    {
+      "id": "u7-2026-12-31",
+      "date": "2026-12-31",
+      "title": "Flow Mode, music export and new table features",
+      "bullets": [
+        "Flow Mode: a calm table where a lily pad catches drained balls, with slow drones and a harmony score.",
+        "Export your game as MIDI or as separate stems for the MPC or any music app.",
+        "Aimable skill shot with a power meter.",
+        "Krocco video mode mini game.",
+        "Lily Pond upper table reached from the lazy river.",
+        "Swamp XP, levels and a Locker with unlockable looks."
+      ]
+    },
+    {
+      "id": "u6-2026-12-30",
+      "date": "2026-12-30",
+      "title": "Tuned table and weekly art",
+      "bullets": [
+        "Tuned table: every hit plays a note in key, and you can export your song.",
+        "Weekly collection art from @keepitkrocco on the table and daily challenge.",
+        "High score board protection against fake scores.",
+        "Smoother play on slower phones.",
+        "Cleaner playfield with glowing arrows for lit shots."
+      ]
+    },
+    {
+      "id": "u5-2026-12-30",
+      "date": "2026-12-30",
+      "title": "Daily challenge, wizard mode and more",
+      "bullets": [
+        "Daily Swamp Challenge with its own online board.",
+        "Holder Wizard Mode: the ball becomes your Krocco.",
+        "Three rotating warp worlds: Moonlit Vortex, Gold Money Rain and Underwater Lily Maze.",
+        "The Croc Mouth Krocco reacts to the ball.",
+        "The swamp changes from day to night during a game.",
+        "Better flipper feel, Krocco voice callouts and shareable score cards."
+      ]
+    },
+    {
+      "id": "u3-2026-12-30",
+      "date": "2026-12-30",
+      "title": "Croc mouth, bonus round and global board",
+      "bullets": [
+        "The Croc Mouth on the right now looks like a real Krocco from the collection.",
+        "The warp bonus round got goals, multiball, combos and a finale.",
+        "One shared online high score board for everyone."
+      ]
+    },
+    {
+      "id": "redesign-2026-12-29",
+      "date": "2026-12-29",
+      "title": "Swamp redesign",
+      "bullets": [
+        "A new table, menu, score bar, fonts and sounds so Krocco Pinball is its own machine.",
+        "Lazy river ramp, lily-pad bumpers, spinning log and the Croc Mouth saucer."
+      ]
+    },
+    {
+      "id": "launch-2026-12-29",
+      "date": "2026-12-29",
+      "title": "Original launch",
+      "bullets": [
+        "Krocco Pinball by Ogbe launched, themed on the art of @keepitkrocco.",
+        "Warp bonus round, swamp sounds and online high scores with X handles and tiny Krocco pictures."
+      ]
+    }
+  ]
+}

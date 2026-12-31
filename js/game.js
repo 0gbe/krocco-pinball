@@ -1285,11 +1285,21 @@ function drawAcidFade(dt) { // the trip's afterglow fades smoothly off the main 
 
 // ---------------------------------------------------------------- highscores
 const HS_KEY = 'krocco_pinball_scores_v1';
-const DEFAULT_HS = [['OGBE', 12000000], ['KROC', 8000000], ['SWMP', 6000000], ['LILY', 4500000], ['CHILL', 3500000],
-  ['WARP', 2500000], ['HOMIE', 1800000], ['SNAP', 1200000], ['FROG', 800000], ['GM', 400000]];
+// No placeholder / demo scores: the offline board only ever shows real scores (see the offline board code below).
+const DEFAULT_HS = [];
+// Old builds saved their built-in placeholder rows into localStorage. Those rows have no timestamp, handle or picture.
+const LEGACY_DEMO_HS = new Set(['OGBE|12000000', 'KROC|8000000', 'SWMP|6000000', 'LILY|4500000', 'CHILL|3500000', 'WARP|2500000', 'HOMIE|1800000', 'SNAP|1200000', 'FROG|800000', 'GM|400000']);
+function isLegacyDemoScore(e) { return Array.isArray(e) && !(typeof e[2] === 'number' && e[2] > 0) && !e[3] && !e[4] && LEGACY_DEMO_HS.has(String(e[0]).toUpperCase() + '|' + e[1]); }
 function loadScores() {
-  try { const s = JSON.parse(localStorage.getItem(HS_KEY)); if (Array.isArray(s) && s.length) return s.filter(e => Array.isArray(e) && typeof e[1] === 'number').slice(0, 10).map(e => [cleanName(e[0], 15) || 'KROCCO', e[1], typeof e[2] === 'number' ? e[2] : 0, cleanHandle(e[3]), typeof e[4] === 'string' && e[4].length <= 9000 && e[4].startsWith('data:image/') ? e[4] : '']); } catch (e) {}
-  return DEFAULT_HS.map(e => e.slice());
+  try {
+    const s = JSON.parse(localStorage.getItem(HS_KEY));
+    if (Array.isArray(s) && s.length) {
+      const real = s.filter(e => Array.isArray(e) && typeof e[1] === 'number' && !isLegacyDemoScore(e));
+      if (real.length !== s.length) { try { localStorage.setItem(HS_KEY, JSON.stringify(real.slice(0, 10))); } catch (e) {} }
+      return real.slice(0, 10).map(e => [cleanName(e[0], 15) || 'KROCCO', e[1], typeof e[2] === 'number' ? e[2] : 0, cleanHandle(e[3]), typeof e[4] === 'string' && e[4].length <= 9000 && e[4].startsWith('data:image/') ? e[4] : '']);
+    }
+  } catch (e) {}
+  return [];
 }
 function saveScores(list) { try { localStorage.setItem(HS_KEY, JSON.stringify(list.slice(0, 10))); } catch (e) {} }
 const NAME_BAD = /[^A-Z0-9$!\-_ ]/g;
@@ -1301,8 +1311,8 @@ function splitName(raw) { const t = String(raw == null ? '' : raw).trim(), m = t
 function joinName(name, handle) { const h = cleanHandle(handle); return h ? name + ' @' + h : name; }
 function xUrl(h) { h = cleanHandle(h); return h ? 'https://x.com/' + h : null; }
 function storedHandle() { try { return cleanHandle(localStorage.getItem(HANDLE_KEY) || ''); } catch (e) { return ''; } }
-let HS = DEFAULT_HS.map(e => e.slice());
-function qualifies(score) { return score > 0 && (HS.length < 10 || score > HS[HS.length - 1][1] || qualifiesOnline(score)); }
+let HS = [];
+function qualifies(score) { return score > 0; } // every finished game can be saved to the global board (week / today boards include scores outside the all-time top 10)
 // ---------------------------------------------------------------- online high scores (LootLocker guest leaderboards)
 // Everything here is async, time-limited and failure-tolerant: the game never waits on the network.
 // Without js/config.js (or offline, or on file://) the game just uses the localStorage list above.
@@ -1675,7 +1685,7 @@ function cloudRefresh(force) {
   const now = Date.now();
   if (CLOUD.fetching || now - CLOUD.t < (force ? 3000 : 45000)) return Promise.resolve();
   CLOUD.fetching = true; CLOUD.t = now;
-  return cloudFetch('GET').then(j => { CLOUD.entries = mergeEntries(j && j.entries, loadCloudPending()); CLOUD.ok = true; CLOUD.fetching = false; }, e => { CLOUD.ok = false; CLOUD.fetching = false; CLOUD.lastErr = String(e && e.message || e); });
+  return cloudFetch('GET').then(j => { CLOUD.entries = mergeEntries(j && j.entries, loadCloudPending()); CLOUD.ok = true; CLOUD.fetching = false; kpSaveBoardCache(j && j.entries); }, e => { CLOUD.ok = false; CLOUD.fetching = false; CLOUD.lastErr = String(e && e.message || e); });
 }
 function loadCloudPending() { try { const q = JSON.parse(localStorage.getItem(CLOUD_KEY)); return Array.isArray(q) ? q.map(cleanEntry).filter(Boolean) : []; } catch (e) { return []; } }
 function saveCloudPending(q) { CLOUD.pend = q.length; try { localStorage.setItem(CLOUD_KEY, JSON.stringify(q.slice(0, 20))); } catch (e) {} }
@@ -1687,26 +1697,52 @@ function cloudFlush() {
   if (!cloudOn() || CLOUD.flushing) return Promise.resolve();
   let q = loadCloudPending(); CLOUD.pend = q.length; if (!q.length) return Promise.resolve();
   CLOUD.flushing = true;
+  CLOUD.saveState = 'saving';
   const attempt = (n) => cloudFetch('GET').then(j => {
+    if (!j || (j.entries != null && !Array.isArray(j.entries))) throw new Error('bad board');
     const remote = (j && Array.isArray(j.entries)) ? j.entries : [];
-    const merged = mergeEntries(remote, q);
-    return cloudFetch('POST', { v: 1, entries: merged }).then(() => new Promise(res => setTimeout(res, 700))).then(() => cloudFetch('GET')).then(j2 => {
+    const merged = kp6UnionForWrite(remote, q);
+    const remoteIds = new Set(remote.map(e => e && e.id));
+    const already = q.every(e => remoteIds.has(e.id));
+    const write = already ? Promise.resolve() : cloudFetch('POST', { v: 1, entries: merged });
+    return write.then(() => new Promise(res => setTimeout(res, 600 + Math.random() * 500))).then(() => cloudFetch('GET')).then(j2 => {
       const ids = new Set(((j2 && j2.entries) || []).map(e => e && e.id));
-      const missing = q.filter(e => !ids.has(e.id) && merged.some(m => m.id === e.id));
+      const missing = q.filter(e => !ids.has(e.id));
       CLOUD.entries = mergeEntries(j2 && j2.entries, []); CLOUD.ok = true;
-      if (missing.length && n < 3) return new Promise(res => setTimeout(res, 600 + Math.random() * 900)).then(() => attempt(n + 1));
+      if (missing.length) {
+        if (n < 6) return new Promise(res => setTimeout(res, Math.min(8000, 500 * Math.pow(2, n)) + Math.random() * 700)).then(() => attempt(n + 1));
+        throw new Error('not verified');
+      }
       const done = new Set(q.map(e => e.id));
       saveCloudPending(loadCloudPending().filter(e => !done.has(e.id)));
+      CLOUD.saveState = 'saved'; CLOUD.savedAt = Date.now();
+      CLOUD.lastVerified = [...done];
+      setTimeout(() => kpCloudRecheck(q), 4000 + Math.random() * 2000);
     });
   });
-  return attempt(0).then(() => { CLOUD.flushing = false; CLOUD.retryN = 0; if (loadCloudPending().length) cloudScheduleRetry(); }, e => { CLOUD.flushing = false; CLOUD.ok = false; CLOUD.lastErr = String(e && e.message || e); cloudScheduleRetry(); });
+  return attempt(0).then(() => { CLOUD.flushing = false; CLOUD.retryN = 0; if (loadCloudPending().length) cloudScheduleRetry(); }, e => { CLOUD.flushing = false; CLOUD.ok = false; CLOUD.saveState = 'retry'; CLOUD.lastErr = String(e && e.message || e); cloudScheduleRetry(); });
+}
+// late-overwrite guard: another player's simultaneous write can land after our verification; if our entry vanished, queue it again
+function kpCloudRecheck(q) {
+  if (!cloudOn() || !q || !q.length) return;
+  cloudFetch('GET').then(j => {
+    const ids = new Set(((j && j.entries) || []).map(e => e && e.id));
+    const lost = q.filter(e => !ids.has(e.id));
+    if (!lost.length) return;
+    const pend = loadCloudPending();
+    for (const e of lost) if (!pend.some(p => p.id === e.id)) pend.push(e);
+    saveCloudPending(pend);
+    CLOUD.saveState = 'retry';
+    cloudFlush();
+  }).catch(() => {});
 }
 function cloudSubmit(entry) {
   const c = cleanEntry(entry); if (!c || !cloudOn()) return;
   const q = loadCloudPending(); q.push(c); saveCloudPending(q);
   CLOUD.entries = mergeEntries(CLOUD.entries, [c]);
-  CLOUD.retryN = 0; cloudFlush();
+  CLOUD.retryN = 0; CLOUD.saveState = 'saving'; CLOUD.myLastId = c.id; cloudFlush();
 }
+window.addEventListener('pagehide', () => { if (cloudOn() && loadCloudPending().length) { CLOUD.flushing = false; cloudFlush(); } });
 function cloudKick() { if (!cloudOn()) return; if (!CLOUD.retryT) cloudFlush(); cloudRefresh(false); }
 window.addEventListener('online', () => { CLOUD.retryN = 0; CLOUD.t = 0; if (cloudOn()) { cloudFlush(); cloudRefresh(true); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && cloudOn()) { if (CLOUD.pend) cloudFlush(); cloudRefresh(false); } });
@@ -2412,7 +2448,8 @@ function drawScores(title = 'LILY LAGOON — TOP 10') {
   }
   if (G.mode === 'scores') { ctx.font = `11px ${FONT}`; ctx.fillStyle = '#5f6955'; const ht = (isTouch ? 'TAP A TAB TO SWITCH BOARDS' : 'LEFT / RIGHT SWITCHES BOARDS') + (HANDLE_HITS.length ? ' · TAP AN @HANDLE TO OPEN X' : ''); fitFont(ctx, ht, 11, 520); ctx.fillText(ht, LW / 2, HUD + 872); }
   ctx.font = `15px ${FONT}`; ctx.fillStyle = '#8a9678';
-  if (G.mode === 'scores' && G.lastScore) { fitFont(ctx, 'THE SWAMP NEVER WASHES AWAY A GOOD SCORE.', 15, 520); ctx.fillText('THE SWAMP NEVER WASHES AWAY A GOOD SCORE.', LW / 2, HUD + 920); }
+  if (G.mode === 'scores' && G.lastScore && !G.menuBoard) { fitFont(ctx, 'THE SWAMP NEVER WASHES AWAY A GOOD SCORE.', 15, 520); ctx.fillText('THE SWAMP NEVER WASHES AWAY A GOOD SCORE.', LW / 2, HUD + 908); }
+  else if (G.mode === 'scores' && G.lastScore) { fitFont(ctx, 'THE SWAMP NEVER WASHES AWAY A GOOD SCORE.', 15, 520); ctx.fillText('THE SWAMP NEVER WASHES AWAY A GOOD SCORE.', LW / 2, HUD + 920); }
   if (CHAL.on && G.mode === 'scores' && !G.menuBoard && G.lastScore) {
     const won = G.lastScore > CHAL.score; ctx.font = `15px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = won ? LIME : PINK;
     const ct = won ? `CHALLENGE BEATEN · YOU PASSED ${challengeBy()} (${fmt(CHAL.score)})` : `CHALLENGE NOT BEATEN · ${challengeBy()} SET ${fmt(CHAL.score)}`;
@@ -2425,7 +2462,7 @@ function drawScores(title = 'LILY LAGOON — TOP 10') {
   if (G.mode === 'scores' && G.menuBoard) {
     drawMenuBtn(MENU_BACK_BTN, '◀ BACK', false);
     ctx.font = `11px ${FONT}`; ctx.textAlign = 'center'; ctx.fillStyle = '#5f6955'; ctx.fillText(isTouch ? 'BACK TO THE MAIN MENU' : 'ESC / BACKSPACE = BACK TO THE MAIN MENU', LW / 2, MENU_BACK_BTN.y + MENU_BACK_BTN.h + 18);
-  } else { ctx.fillStyle = LIME; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(G.time * 4); ctx.fillText(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE TO PLAY', LW / 2, HUD + 960); }
+  } else { ctx.fillStyle = LIME; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(G.time * 4); ctx.fillText(isTouch ? 'TAP TO PLAY AGAIN' : 'PRESS SPACE TO PLAY', LW / 2, HUD + (G.mode === 'scores' && !G.menuBoard && G.lastScore > 0 ? 962 : 960)); }
   ctx.restore();
 }
 function drawInitials() {
@@ -2655,7 +2692,7 @@ window.KP = {
     return { gameOvers, steps };
   },
   net: NET, boardRows, flushPending, refreshBoards, queueSubmit, submitHandle, splitName, cleanHandle, xUrl, handleHits: HANDLE_HITS, TA, ACID, AV, tryAcid, acidExit, openX,
-  scores: () => HS.slice(), resetScores() { HS = DEFAULT_HS.map(e => e.slice()); saveScores(HS); },
+  scores: () => HS.slice(), resetScores() { HS = []; saveScores(HS); },
   launch, serveBall, makeBall, startMode, startMultiball, startWizard, unstick, modeProgress,
   openMenuScores, closeMenuScores, menuButtons: { hs: MENU_HS_BTN, back: MENU_BACK_BTN },
   beginInitials() { G.mode = 'initials'; G.modeT = 1; INIT.letters = [0, 0, 0]; INIT.pos = 0; },
@@ -5362,19 +5399,46 @@ const kpGoScores = goScores;
 goScores = function () { kpGoScores(); if (cloudOn()) { CLOUD.t = 0; cloudFlush(); cloudRefresh(true); } };
 
 
-// ---- update 3b: the board is the shared global board; local list only when the device is offline
+// ---- offline board: last successfully fetched online board (cached on this device) + this device's own real scores
+const BOARD_CACHE_KEY = 'krocco_pinball_board_cache_v1';
+let BOARD_CACHE = null;
+function kpSaveBoardCache(entries) {
+  if (!Array.isArray(entries)) return;
+  const clean = mergeEntries(entries, []);
+  BOARD_CACHE = clean;
+  try { localStorage.setItem(BOARD_CACHE_KEY, JSON.stringify({ t: Date.now(), entries: clean })); } catch (e) {}
+}
+function kpLoadBoardCache() {
+  if (BOARD_CACHE) return BOARD_CACHE;
+  try { const j = JSON.parse(localStorage.getItem(BOARD_CACHE_KEY)); if (j && Array.isArray(j.entries)) BOARD_CACHE = mergeEntries(j.entries, []); } catch (e) {}
+  return BOARD_CACHE || (BOARD_CACHE = []);
+}
+// rows: [label, score, mine, handle, pic, ownDeviceScore]
+function kpOfflineRows(tab) {
+  const me = cloudId(), from = tab === 1 ? weekStartUTC() : tab === 2 ? dayStartUTC() : 0;
+  const cached = mergeEntries(kpLoadBoardCache(), loadCloudPending()).filter(e => (tab === 0 || e.t >= from) && (typeof kp6IsPlausible !== 'function' || kp6IsPlausible(e)));
+  const rows = cached.map(e => [e.h ? e.h.toUpperCase().slice(0, 15) : e.n, e.s, e.id.split('-')[0] === me, e.h, e.img, false]);
+  const seen = new Set(cached.map(e => (e.h || e.n || '').toUpperCase() + '|' + e.s));
+  for (const e of HS) {
+    if (!Array.isArray(e) || !(e[1] > 0) || isLegacyDemoScore(e)) continue;
+    if (tab !== 0 && !(e[2] >= from)) continue;
+    const label = e[3] ? String(e[3]).toUpperCase() : e[0];
+    const key = String(label).toUpperCase() + '|' + e[1];
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push([label, e[1], true, e[3] || '', e[4] || '', true]);
+  }
+  rows.sort((a, b) => b[1] - a[1]);
+  return { src: 'offline', rows: rows.slice(0, 10), cached: cached.length > 0 };
+}
+
+// ---- update 3b: the board is the shared global board; cached online scores + this device's scores when offline
 boardRows = function (tab) {
-  const loc = e => [e[3] ? String(e[3]).toUpperCase() : e[0], e[1], false, e[3] || '', e[4] || ''];
-  const localRows = () => {
-    if (tab === 0) return { src: 'local', rows: HS.map(loc) };
-    const from = tab === 1 ? weekStartUTC() : dayStartUTC();
-    return { src: 'local', rows: HS.filter(e => e[2] >= from).map(loc) };
-  };
+  const localRows = () => kpOfflineRows(tab);
   if (cloudOn()) {
     if (CLOUD.entries) return { src: 'online', rows: cloudRows(tab) };
     const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (offline) return localRows();
-    if (CLOUD.ok === false) return { src: 'error', rows: [] };
+    if (offline || CLOUD.ok === false) return localRows();
     return { src: 'loading', rows: [] };
   }
   return localRows();
@@ -5391,10 +5455,27 @@ drawScores = function (title) {
   if (br.src === 'online') { txt = 'GLOBAL BOARD · SHARED ONLINE'; col = LIME; }
   else if (br.src === 'loading') { txt = 'LOADING GLOBAL SCORES…'; col = '#ffe08a'; }
   else if (br.src === 'error') { txt = 'GLOBAL BOARD UNREACHABLE · RETRYING'; col = '#ffb36b'; }
-  else { txt = 'OFFLINE · SHOWING THIS DEVICE'; col = '#c9b48a'; }
+  else if (br.src === 'offline') { txt = br.cached ? 'OFFLINE · LAST ONLINE BOARD + THIS DEVICE' : 'OFFLINE · SCORES FROM THIS DEVICE'; col = '#c9b48a'; }
+  else { txt = 'OFFLINE · SCORES FROM THIS DEVICE'; col = '#c9b48a'; }
   if (CLOUD.pend) txt += ' · ' + CLOUD.pend + ' WAITING TO UPLOAD';
+  if (G.mode === 'scores' && !G.menuBoard && G.lastScore > 0 && CLOUD.myLastId && cloudOn()) {
+    let st = '', sc = '#ffe08a';
+    if (CLOUD.saveState === 'saved' && !CLOUD.pend) { st = 'SAVED TO THE GLOBAL BOARD!'; sc = LIME; }
+    else if (CLOUD.saveState === 'retry') { st = "COULDN'T SAVE YET · RETRYING…"; sc = '#ffb36b'; }
+    else if (CLOUD.saveState === 'saving' || CLOUD.pend) { st = 'SAVING TO THE GLOBAL BOARD…'; }
+    if (st) {
+      ctx.textAlign = 'center'; ctx.font = '13px ' + FONT; ctx.fillStyle = sc;
+      ctx.fillStyle = 'rgba(4,12,9,0.85)'; ctx.fillRect(LW / 2 - 190, HUD + 916, 380, 20); ctx.fillStyle = sc; ctx.fillText(st, LW / 2, HUD + 926);
+    }
+  }
   ctx.font = '13px ' + FONT; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = col;
   ctx.fillText(txt, LW - 62, HUD + 250);
+  if (br.src === 'offline' && !br.rows.length) {
+    ctx.fillStyle = 'rgba(5,6,5,0.55)'; ctx.fillRect(40, HUD + 430, LW - 80, 90);
+    ctx.textAlign = 'center'; ctx.font = '20px ' + FONT; ctx.fillStyle = '#c9b48a';
+    ctx.fillText('OFFLINE · NO SAVED SCORES YET', LW / 2, HUD + 470);
+    ctx.font = '15px ' + FONT; ctx.fillStyle = '#f6e7bf'; ctx.fillText('REAL SCORES APPEAR HERE ONCE THE BOARD LOADS', LW / 2, HUD + 500);
+  }
   if ((br.src === 'error' || br.src === 'loading') && !br.rows.length) {
     ctx.fillStyle = 'rgba(5,6,5,0.55)'; ctx.fillRect(40, HUD + 430, LW - 80, 90);
     ctx.textAlign = 'center'; ctx.font = '20px ' + FONT; ctx.fillStyle = br.src === 'error' ? '#ffb36b' : '#ffe08a';
@@ -6013,9 +6094,9 @@ renderScoreCard = function () {
   return c;
 };
 
-const KP4_SHARE = { x: 36, y: HUD + 976, w: 168, h: 42 };
-const KP4_DL = { x: 216, y: HUD + 976, w: 168, h: 42 };
-const KP4_X = { x: 396, y: HUD + 976, w: 168, h: 42 };
+const KP4_SHARE = { x: 30, y: HUD + 976, w: 172, h: 50 };
+const KP4_DL = { x: 214, y: HUD + 976, w: 172, h: 50 };
+const KP4_X = { x: 398, y: HUD + 976, w: 172, h: 50 };
 drawCardButton = function () {
   if (!cardVisible()) return;
   ctx.save();
@@ -6023,8 +6104,8 @@ drawCardButton = function () {
   for (const [r, label] of [[KP4_SHARE, 'SHARE'], [KP4_DL, 'DOWNLOAD'], [KP4_X, 'POST ON X']]) {
     ctx.fillStyle = '#0c140e'; ctx.fillRect(r.x, r.y, r.w, r.h);
     ctx.strokeStyle = LIME; ctx.lineWidth = 2.5; ctx.strokeRect(r.x, r.y, r.w, r.h);
-    ctx.font = '18px ' + FONT; ctx.textAlign = 'center'; ctx.fillStyle = LIME;
-    ctx.fillText(label, r.x + r.w / 2, r.y + 27);
+    ctx.font = '18px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = LIME;
+    ctx.fillText(label, r.x + r.w / 2, r.y + r.h / 2 + 1);
   }
   ctx.restore();
 };
@@ -6910,7 +6991,8 @@ function kp6StartRecording() {
       if (e.data && e.data.size > 0) {
         KP6.recChunks.push(e.data);
         // Keep ~30 seconds (1s timeslice -> 30 chunks)
-        while (KP6.recChunks.length > 31) KP6.recChunks.shift();
+        const keep = (typeof KP7 !== 'undefined' && KP7.flow) ? KP7_FLOW_EXPORT_CAP + 1 : 31;
+        while (KP6.recChunks.length > keep) KP6.recChunks.shift();
       }
     };
     rec.start(1000);
@@ -6946,15 +7028,16 @@ function kp6StopRecording() {
 function kp6RenderWavFromLog() {
   const sr = 22050;
   const now = Date.now();
-  const recent = KP6.noteLog.filter(n => n.t >= now - 30000);
+  const spanMs = (typeof kp7ExportSpan === 'function' && KP7.flowLog) ? KP7_FLOW_EXPORT_CAP * 1000 : 30000;
+  const endMs = KP6.songEndWall || now; // frozen at game over, same moment the MIDI/stems span ends
+  const recent = KP6.noteLog.filter(n => n.t >= endMs - spanMs && n.t <= endMs + 50);
   // If few notes were logged, generate a short 4-second swamp motif in the current scale
-  let durSec = 6;
+  let durSec = (typeof kp7ExportSpan === 'function') ? kp7ExportSpan().dur : 30;
   let notes = [];
-  if (recent.length >= 2) {
-    const t0 = recent[0].t;
-    const span = Math.min(30, Math.max(4, (recent[recent.length - 1].t - t0) / 1000 + 1.2));
-    durSec = span;
-    notes = recent.map(n => ({ ...n, off: clamp((n.t - t0) / 1000, 0, 29.2) }));
+  if (recent.length >= 1) {
+    // same span as MIDI/stems: window ends at game over, starts durSec earlier
+    const w0 = endMs - durSec * 1000;
+    notes = recent.map(n => ({ ...n, off: clamp((n.t - w0) / 1000, 0, durSec) }));
   } else {
     const sc = kp6CurrentScale();
     const step = 60 / KP6.bpm / 2;
@@ -7049,7 +7132,7 @@ async function kp6ShareSong() {
 }
 
 // Game-over "EXPORT MY SONG" button & modal
-const KP6_SONG_BTN = { x: 140, y: HUD + 972, w: 320, h: 40 };
+const KP6_SONG_BTN = { x: 30, y: HUD + 1034, w: 172, h: 50 };
 const KP6_SONG_DL  = { x: 96,  y: HUD + 540, w: 190, h: 52 };
 const KP6_SONG_SH  = { x: 314, y: HUD + 540, w: 190, h: 52 };
 const KP6_SONG_CL  = { x: 210, y: HUD + 622, w: 180, h: 40 };
@@ -7063,7 +7146,8 @@ function kp6DrawSongUI() {
     ctx.strokeStyle = '#b9f26a'; ctx.lineWidth = 2; ctx.stroke();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.font = '16px ' + FONT; ctx.fillStyle = '#ffe08a';
-    ctx.fillText('♪  EXPORT MY SONG', r.x + r.w / 2, r.y + r.h / 2 + 1);
+    fitFont(ctx, '♪ EXPORT SONG', 16, r.w - 14);
+    ctx.fillText('♪ EXPORT SONG', r.x + r.w / 2, r.y + r.h / 2 + 1);
     ctx.restore();
   }
   if (!KP6.songOpen) return;
@@ -7171,6 +7255,7 @@ function kp6DrawWeeklyCredit() {
 // Apply weekly bumper cap on bumper 0 during play
 function kp6DrawWeeklyBumperCap() {
   if (G.acid || !KP6.weeklyCapImg || !T.bumpers || !T.bumpers[0]) return;
+  if (!(G.mode === 'play' || G.mode === 'paused' || G.mode === 'bonus')) return; // never paint table art over menus / score boards
   const b = T.bumpers[0];
   const x = b.x, y = b.y + HUD, r = b.r - 3;
   ctx.save();
@@ -7226,12 +7311,13 @@ function kp6IsPlausible(e) {
   if (!r || typeof r !== 'object') return false;
   const d = Math.floor(Number(r.d)), b = Math.floor(Number(r.b)), m = Math.floor(Number(r.m)),
         w = Math.floor(Number(r.w)), k = Math.floor(Number(r.k));
-  if (!isFinite(d) || d < 3 || d > 14400) return false;
+  if (!isFinite(d) || d < 3 || d > 86400) return false;
   if (!isFinite(b) || b < 1 || b > 10) return false;
   if (!isFinite(k) || k < 1) return false;
   if (r.h !== kp6RunHash(e.id, e.s, d, b, m, w, k)) return false;
-  // Max plausible points per second + cap per game length
-  const maxAllowed = Math.max(2500000, d * 650000);
+  // Max plausible points per second + cap per game length. Soak runs with warp trips, wizard and multiball
+  // reached ~16M points/second, so the cap is ~30x that: it only catches impossible values.
+  const maxAllowed = Math.max(250000000, d * 500000000);
   if (e.s > maxAllowed) return false;
   return true;
 }
@@ -7244,9 +7330,23 @@ cleanEntry = function (e) {
   if (e && e.r && typeof e.r === 'object') {
     c.r = { d: +e.r.d | 0, b: +e.r.b | 0, m: +e.r.m | 0, w: +e.r.w | 0, k: +e.r.k | 0, h: String(e.r.h || '') };
   }
-  if (!kp6IsPlausible(c)) return null;
   return c;
 };
+// display filter: only the owner's moderation hide list hides an entry; validation never hides a stored score
+function kp6VisibleEntry(e) {
+  if (!e) return false;
+  if (KP6.hiddenIds.has(e.id)) return false;
+  if (e.h && KP6.hiddenHandles.has(String(e.h).toLowerCase())) return false;
+  return true;
+}
+const kp6MergeEntriesBase = mergeEntries;
+mergeEntries = function (a, b) { return kp6MergeEntriesBase(a, b).filter(kp6VisibleEntry); };
+// write merge: union by id, keep the higher score, keep everything structurally valid (including entries other clients wrote)
+function kp6UnionForWrite(a, b) {
+  const m = new Map();
+  for (const e of [...(a || []), ...(b || [])]) { const c = cleanEntry(e); if (!c) continue; const p = m.get(c.id); if (!p || c.s > p.s) m.set(c.id, c); }
+  return [...m.values()].sort((x, y) => y.s - x.s).slice(0, 400);
+}
 
 // Wrap cloudSubmit to attach verified run summary + client sanity checks
 const kp6CloudSubmitBase = cloudSubmit;
@@ -7256,8 +7356,8 @@ cloudSubmit = function (entry) {
   if (!isFinite(s) || s <= 0) return;
   const id = entry.id || (cloudId() + '-' + rndHex(4));
   const r = entry.r || kp6BuildRunSummary(id, s);
-  const patched = { ...entry, id, s, r };
-  if (!kp6IsPlausible(patched)) return;
+  let patched = { ...entry, id, s, r };
+  if (!kp6IsPlausible(patched)) { const r2 = kp6BuildRunSummary(id, s); patched = { ...entry, id, s, r: r2 }; }
   return kp6CloudSubmitBase(patched);
 };
 
@@ -7269,7 +7369,7 @@ kp5CleanDaily = function (e) {
   if (e && e.r && typeof e.r === 'object') {
     c.r = { d: +e.r.d | 0, b: +e.r.b | 0, m: +e.r.m | 0, w: +e.r.w | 0, k: +e.r.k | 0, h: String(e.r.h || '') };
   }
-  if (!kp6IsPlausible(c)) return null;
+  if (!kp6VisibleEntry(c)) return null; // only the moderation hide list removes a daily score
   return c;
 };
 
@@ -7284,11 +7384,32 @@ kp5Submit = function () {
   const entry = { id, day: KP5.day, n: h ? h.toUpperCase().slice(0, 15) : 'KROCCO', h, s, t: Date.now(), img, r };
   if (!kp6IsPlausible(entry)) return;
   KP5.board = kp5MergeDaily(KP5.board, [entry]);
-  fetch(KP5_DAILY_URL, { cache: 'no-store' }).then(res => res.status === 404 ? { entries: [] } : res.json()).catch(() => ({ entries: [] })).then(j => {
-    const merged = kp5MergeDaily(j && j.entries, [entry]);
-    return fetch(KP5_DAILY_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, entries: merged }) });
-  }).then(() => kp5FetchDaily()).catch(() => { KP5.boardOk = false; });
+  kpSafeBoardWrite(KP5_DAILY_URL, [entry], (a, b) => kp5UnionDaily(a, b), 0).then(() => kp5FetchDaily()).catch(() => { KP5.boardOk = false; });
 };
+// union that keeps every stored daily entry (write-back must never drop other players)
+function kp5UnionDaily(a, b) {
+  const m = new Map();
+  for (const e of [...(a || []), ...(b || [])]) { const c = kp6CleanDailyBase(e); if (!c) continue; if (e && e.r && typeof e.r === 'object') c.r = e.r; const p = m.get(c.id); if (!p || c.s > p.s) m.set(c.id, c); }
+  return [...m.values()].sort((x, y) => y.s - x.s).slice(0, 400);
+}
+// read -> union -> write -> verify, retrying with backoff. Never writes if the read failed (that would erase the board).
+function kpSafeBoardWrite(url, entries, union, n) {
+  return fetch(url, { cache: 'no-store' }).then(r => { if (r.status === 404) return { entries: [] }; if (!r.ok) throw new Error('read ' + r.status); return r.json(); }).then(j => {
+    const remote = (j && Array.isArray(j.entries)) ? j.entries : [];
+    const ids = new Set(remote.map(e => e && e.id));
+    if (entries.every(e => ids.has(e.id))) return true;
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, entries: union(remote, entries) }) })
+      .then(() => new Promise(r => setTimeout(r, 700 + Math.random() * 500)))
+      .then(() => fetch(url, { cache: 'no-store' })).then(r => r.json()).then(j2 => {
+        const ids2 = new Set(((j2 && j2.entries) || []).map(e => e && e.id));
+        if (entries.every(e => ids2.has(e.id))) return true;
+        throw new Error('not verified');
+      });
+  }).catch(err => {
+    if (n >= 5) throw err;
+    return new Promise(r => setTimeout(r, Math.min(8000, 600 * Math.pow(2, n)) + Math.random() * 600)).then(() => kpSafeBoardWrite(url, entries, union, n + 1));
+  });
+}
 
 // Fetch write-protected moderation hide list (public_read: true, writes need X-Mantle-Key)
 function kp6FetchModList() {
@@ -7426,6 +7547,7 @@ const kp6StartGameBase = startGame;
 startGame = function () {
   KP6.run = { startTs: Date.now(), dur: 0, balls: G.ballsPerGame || 3, modes: 0, warps: 0, hits: 0 };
   KP6.noteLog = [];
+  KP6.songEndWall = 0;
   KP6.songOpen = false;
   kp6StartRecording();
   return kp6StartGameBase();
@@ -7434,6 +7556,8 @@ startGame = function () {
 const kp6GameOverBase = gameOver;
 gameOver = function () {
   kp6StopRecording();
+  if (KP7.logEnd == null) KP7.logEnd = kp7NowT();
+  KP6.songEndWall = Date.now();
   return kp6GameOverBase();
 };
 
@@ -7928,6 +8052,8 @@ function kp7EndFlow() {
   if (!KP7.flow) return;
   KP7.flowOn = false;
   kp7StopRecordingSafe();
+  if (KP7.logEnd == null) KP7.logEnd = kp7NowT();
+  KP6.songEndWall = Date.now();
   kp7AwardXP(true);
   G.mode = 'flowend'; G.modeT = 0; G.balls = [];
   keys.left = keys.right = keys.plunge = false;
@@ -7969,6 +8095,14 @@ function kp7CleanFlow(e) {
   if (!kp7FlowPlausible(e)) return null;
   return { id: e.id, n: String(e.n || 'KROCCO').slice(0, 15), h: String(e.h || '').slice(0, 15), s: Math.floor(+e.s), t: +e.t || 0, img: typeof e.img === 'string' ? e.img : '', d: Math.floor(+e.r.d), r: { d: +e.r.d | 0, c: +e.r.c | 0, v: +e.r.v | 0, h: String(e.r.h) } };
 }
+function kp7UnionFlow(a, b) {
+  const m = new Map();
+  for (const e of [...(a || []), ...(b || [])]) {
+    if (!e || typeof e !== 'object' || typeof e.id !== 'string') continue;
+    const p = m.get(e.id); if (!p || (+e.s || 0) > (+p.s || 0)) m.set(e.id, e);
+  }
+  return [...m.values()].sort((x, y) => (+y.s || 0) - (+x.s || 0) || (+y.d || 0) - (+x.d || 0)).slice(0, 400);
+}
 function kp7MergeFlow(a, b) {
   const m = new Map();
   for (const e of [...(a || []), ...(b || [])]) { const c = kp7CleanFlow(e); if (!c) continue; const p = m.get(c.id); if (!p || c.s > p.s) m.set(c.id, c); }
@@ -7994,9 +8128,8 @@ function kp7SubmitFlow(handle) {
   KP7.board = kp7MergeFlow(KP7.board, [entry]);
   if (!kp7NetOn()) { KP7.boardStatus = 'SAVED ON THIS DEVICE (OFFLINE)'; return; }
   KP7.boardStatus = 'SENDING TO THE FLOW BOARD…';
-  fetch(KP7_FLOW_URL, { cache: 'no-store' }).then(r => r.status === 404 ? { entries: [] } : r.json()).catch(() => ({ entries: [] }))
-    .then(j => fetch(KP7_FLOW_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ v: 1, entries: kp7MergeFlow(j && j.entries, [entry]) }) }))
-    .then(() => kp7FetchFlow()).then(() => { KP7.boardStatus = 'ON THE FLOW BOARD'; }).catch(() => { KP7.boardStatus = 'FLOW BOARD OFFLINE'; });
+  kpSafeBoardWrite(KP7_FLOW_URL, [entry], (a, b) => kp7UnionFlow(a, b), 0)
+    .then(() => kp7FetchFlow()).then(() => { KP7.boardStatus = 'SAVED! ON THE FLOW BOARD'; }).catch(() => { KP7.boardStatus = 'COULDN\'T SAVE YET · FLOW BOARD OFFLINE'; });
 }
 
 // flow visuals
@@ -8539,8 +8672,21 @@ kp6PlayNote = function (kind, degreeHint) {
 };
 
 function kp7Bpm() { return KP7.flowLog ? KP7_FLOW_BPM : 108; }
+// Export span shared by the song, MIDI and stems:
+//  - normal game: the last ~30 s of play (the same rolling window the song recorder keeps)
+//  - Flow session: the whole session, capped at the last 10 minutes
+// Times in the exported notes are relative to the start of that span, so MIDI and stems line up with the song.
+const KP7_EXPORT_SPAN = 30, KP7_FLOW_EXPORT_CAP = 600;
+function kp7NowT() { return KP7.logT0 ? (performance.now() - KP7.logT0) / 1000 : 0; }
+function kp7ExportSpan() {
+  const end = KP7.logEnd != null ? KP7.logEnd : kp7NowT();
+  const span = KP7.flowLog ? KP7_FLOW_EXPORT_CAP : KP7_EXPORT_SPAN;
+  const start = Math.max(0, end - span);
+  return { start, end, dur: Math.max(1, end - start) };
+}
 function kp7SessionNotes() {
-  return KP7.log.slice();
+  const w = kp7ExportSpan();
+  return KP7.log.filter(n => n.t >= w.start && n.t <= w.end + 0.001).map(n => Object.assign({}, n, { t: Math.max(0, n.t - w.start) }));
 }
 // groove events (bass + drums) reconstructed from the swamp groove pattern, placed on absolute time
 function kp7GrooveEvents(dur) {
@@ -8548,14 +8694,15 @@ function kp7GrooveEvents(dur) {
   if (KP7.flowLog) return { bass, drums };
   const bpm = 86, beat = 60 / bpm;
   const roots = [38, 34, 31, 33];
-  for (let bar = 0; bar * 4 * beat < dur; bar++) {
-    const t0 = bar * 4 * beat, rf = roots[Math.floor(bar / 2) % 4];
+  const off = kp7ExportSpan().start; // keep the groove in phase with the session, shifted into the export span
+  for (let bar = 0; (bar * 4 * beat - off) < dur; bar++) {
+    const t0 = bar * 4 * beat - off, rf = roots[Math.floor(bar / 2) % 4];
     [[0, 1, 0], [1.5, 0.5, 0], [2, 1, 0], [2.75, 0.5, 0], [3.5, 0.5, 1]].forEach(([b, d, fifth]) => {
-      const t = t0 + b * beat; if (t < dur) bass.push({ t, midi: rf + (fifth ? 7 : 0), dur: d * beat * 0.95, vel: 0.8 });
+      const t = t0 + b * beat; if (t >= 0 && t < dur) bass.push({ t, midi: rf + (fifth ? 7 : 0), dur: d * beat * 0.95, vel: 0.8 });
     });
-    [0, 2.5].forEach(b => { const t = t0 + b * beat; if (t < dur) drums.push({ t, midi: 36, dur: 0.2, vel: 0.9 }); });
-    [1, 3].forEach(b => { const t = t0 + b * beat; if (t < dur) drums.push({ t, midi: 37, dur: 0.1, vel: 0.6 }); });
-    for (let e8 = 0; e8 < 8; e8++) { const t = t0 + e8 * beat / 2; if (t < dur) drums.push({ t, midi: 42, dur: 0.05, vel: e8 % 2 ? 0.35 : 0.5 }); }
+    [0, 2.5].forEach(b => { const t = t0 + b * beat; if (t >= 0 && t < dur) drums.push({ t, midi: 36, dur: 0.2, vel: 0.9 }); });
+    [1, 3].forEach(b => { const t = t0 + b * beat; if (t >= 0 && t < dur) drums.push({ t, midi: 37, dur: 0.1, vel: 0.6 }); });
+    for (let e8 = 0; e8 < 8; e8++) { const t = t0 + e8 * beat / 2; if (t >= 0 && t < dur) drums.push({ t, midi: 42, dur: 0.05, vel: e8 % 2 ? 0.35 : 0.5 }); }
   }
   return { bass, drums };
 }
@@ -8578,16 +8725,15 @@ function kp7BuildMidi() {
   const grid = (60 / bpm) / (KP7.flowLog ? 2 : 4); // same grid used live: 16ths at 108, 8ths in flow
   const toTick = (sec) => Math.round(sec * bpm / 60 * PPQ);
   const q = (sec) => Math.round(sec / grid) * grid;
-  let dur = 4;
-  for (const n of notes) dur = Math.max(dur, n.t + 1);
+  const dur = kp7ExportSpan().dur;
   const tempo = Math.round(60e6 / bpm);
-  const tempoTrack = kp7MidiTrack([{ tick: 0, data: [0xff, 0x51, 0x03, (tempo >> 16) & 255, (tempo >> 8) & 255, tempo & 255] }, { tick: 0, data: [0xff, 0x58, 0x04, 4, 2, 24, 8] }], 'Krocco Pinball');
+  const tempoTrack = kp7MidiTrack([{ tick: 0, data: [0xff, 0x51, 0x03, (tempo >> 16) & 255, (tempo >> 8) & 255, tempo & 255] }, { tick: 0, data: [0xff, 0x58, 0x04, 4, 2, 24, 8] }, { tick: toTick(dur), order: 2, data: [0xff, 0x01, 0x00] }], 'Krocco Pinball'); // end marker = export span length
   const tracks = [tempoTrack];
   const order = [['bumpers', 0], ['targets', 1], ['flippers', 2], ['slings', 3], ['spinner', 4], ['lanes', 5], ['warp', 6]];
   for (const [src, ch] of order) {
     const ev = [];
     for (const n of notes) if (n.src === src) {
-      const t = q(n.t), on = toTick(t), off = toTick(t + Math.max(grid, 0.12));
+      const t = q(n.t), on = toTick(t), off = Math.min(toTick(dur), toTick(t + Math.max(grid, 0.12)));
       const vel = Math.max(1, Math.min(127, Math.round(n.vel * 127)));
       ev.push({ tick: on, order: 1, data: [0x90 | ch, n.midi & 127, vel] });
       ev.push({ tick: off, order: 0, data: [0x80 | ch, n.midi & 127, 0] });
@@ -8596,10 +8742,10 @@ function kp7BuildMidi() {
   }
   const gv = kp7GrooveEvents(dur);
   const bassEv = [];
-  for (const b of gv.bass) { bassEv.push({ tick: toTick(b.t), order: 1, data: [0x97, b.midi, Math.round(b.vel * 127)] }); bassEv.push({ tick: toTick(b.t + b.dur), order: 0, data: [0x87, b.midi, 0] }); }
+  for (const b of gv.bass) { bassEv.push({ tick: toTick(b.t), order: 1, data: [0x97, b.midi, Math.round(b.vel * 127)] }); bassEv.push({ tick: Math.min(toTick(dur), toTick(b.t + b.dur)), order: 0, data: [0x87, b.midi, 0] }); }
   tracks.push(kp7MidiTrack(bassEv, 'groove bass'));
   const drumEv = [];
-  for (const d of gv.drums) { drumEv.push({ tick: toTick(d.t), order: 1, data: [0x99, d.midi, Math.round(d.vel * 127)] }); drumEv.push({ tick: toTick(d.t + d.dur), order: 0, data: [0x89, d.midi, 0] }); }
+  for (const d of gv.drums) { drumEv.push({ tick: toTick(d.t), order: 1, data: [0x99, d.midi, Math.round(d.vel * 127)] }); drumEv.push({ tick: Math.min(toTick(dur), toTick(d.t + d.dur)), order: 0, data: [0x89, d.midi, 0] }); }
   tracks.push(kp7MidiTrack(drumEv, 'groove drums'));
   const n = tracks.length;
   const head = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, (n >> 8) & 255, n & 255, (PPQ >> 8) & 255, PPQ & 255];
@@ -8621,8 +8767,7 @@ function kp7Wav(buf, sr) {
 function kp7RenderStems() {
   const sr = 22050, bpm = kp7Bpm();
   const notes = kp7SessionNotes();
-  let dur = 4; for (const n of notes) dur = Math.max(dur, n.t + 2);
-  dur = Math.min(dur, 600);
+  const dur = kp7ExportSpan().dur;
   const len = Math.floor(sr * dur);
   const table = new Float32Array(len), groove = new Float32Array(len), amb = new Float32Array(len);
   const grid = (60 / bpm) / (KP7.flowLog ? 2 : 4);
@@ -8726,15 +8871,15 @@ async function kp7ExportStems(share) {
 }
 
 // game over export buttons (under the song button)
-const KP7_MIDI_BTN = { x: 96, y: HUD + 1052, w: 196, h: 34 };
-const KP7_STEMS_BTN = { x: 308, y: HUD + 1052, w: 196, h: 34 };
+const KP7_MIDI_BTN = { x: 214, y: HUD + 1034, w: 172, h: 50 };
+const KP7_STEMS_BTN = { x: 398, y: HUD + 1034, w: 172, h: 50 };
 function kp7GameOverVisible() { return G.mode === 'scores' && !G.menuBoard && G.lastScore > 0 && !CARD.preview && !KP6.songOpen && !KP7.lockerOpen; }
 function kp7DrawExportButtons() {
   if (!kp7GameOverVisible()) return;
   kp7Btn(KP7_MIDI_BTN, 'EXPORT MIDI', '#2c1b0e', '#1a0f06', '#ffe08a', 15);
   kp7Btn(KP7_STEMS_BTN, 'EXPORT STEMS', '#2c1b0e', '#1a0f06', '#ffe08a', 15);
   ctx.save(); ctx.textAlign = 'center'; ctx.font = '11px ' + FONT; ctx.fillStyle = '#cfe3c0';
-  ctx.fillText(KP7.exportStatus || 'DROP INTO YOUR MPC OR DAW', LW / 2, HUD + 1098); ctx.restore();
+  ctx.fillText(KP7.exportStatus || 'DROP INTO YOUR MPC OR DAW', LW / 2, HUD + 1095); ctx.restore();
 }
 
 
@@ -8858,7 +9003,7 @@ const kp7StartGameBase = startGame;
 startGame = function () {
   const flow = KP7.flowPending; KP7.flowPending = false;
   KP7.flow = flow; KP7.lockerOpen = false; KP7.exportStatus = '';
-  KP7.log = []; KP7.logT0 = performance.now(); KP7.flowLog = flow;
+  KP7.log = []; KP7.logT0 = performance.now(); KP7.logEnd = null; KP7.flowLog = flow;
   KP7.milestones = 0;
   KP7.vm.active = false; KP7.vm.lit = false; KP7.vm.ball = null;
   KP7.pond.pads = [false, false, false];
@@ -8971,7 +9116,7 @@ render = function (dt) {
     ctx.save(); ctx.textAlign = 'center'; ctx.font = '12px ' + FONT; ctx.fillStyle = '#ffe08a';
     const un = KP7.unlockedNow.length ? ' · UNLOCKED ' + KP7.unlockedNow.map(u => u.name).join(', ') : '';
     fitFont(ctx, 'SWAMP LEVEL ' + KP7.level + ' · +' + KP7.lastXpGain + ' XP' + un, 12, 560);
-    ctx.fillText('SWAMP LEVEL ' + KP7.level + ' · +' + KP7.lastXpGain + ' XP' + un, LW / 2, HUD + 962);
+    ctx.fillText('SWAMP LEVEL ' + KP7.level + ' · +' + KP7.lastXpGain + ' XP' + un, LW / 2, HUD + 940);
     ctx.restore();
   }
 };
@@ -8994,6 +9139,169 @@ if (window.KP) {
 
 loadChallenge();
 loadAssets().then(() => { resize(); G.mode = 'title'; G.modeT = 0; });
+
+// Krocco Pinball by Ogbe — UPDATES panel on the main menu, driven by updates.json (newest first).
+(function kpUpdatesPanel() {
+  const U = { list: [], open: false, scroll: 0, max: 0, seen: '', loaded: false, drag: null, vel: 0 };
+  const SEEN_KEY = 'krocco_pinball_updates_seen_v1';
+  try { U.seen = localStorage.getItem(SEEN_KEY) || ''; } catch (e) {}
+  const BTN = { x: 14, y: HUD + 12, w: 112, h: 36 };
+  const PANEL = { x: 26, y: HUD + 70, w: LW - 52, h: 960 };
+  const CLOSE = { x: LW / 2 - 90, y: HUD + 1046, w: 180, h: 48 };
+  const VIEW = { top: PANEL.y + 78, bottom: PANEL.y + PANEL.h - 16 };
+
+  if (!headless) fetch('updates.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
+    if (j && Array.isArray(j.updates)) U.list = j.updates.filter(u => u && u.title);
+    U.loaded = true;
+  }).catch(() => { U.loaded = true; });
+
+  function fmtDate(d) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d || ''));
+    if (!m) return String(d || '');
+    const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+    return months[+m[2] - 1] + ' ' + (+m[3]) + ', ' + m[1];
+  }
+  function hasNew() { return U.list.length > 0 && U.list[0].id !== U.seen; }
+  function menuVisible() {
+    if (!(G.mode === 'title' || G.mode === 'attract')) return false;
+    try { if (KP5.boardOpen) return false; } catch (e) {}
+    try { if (RULES.open) return false; } catch (e) {}
+    try { if (KP7.lockerOpen) return false; } catch (e) {}
+    return true;
+  }
+  function wrap(text, size, maxW) {
+    ctx.font = size + 'px ' + FONT;
+    const words = String(text).split(/\s+/), lines = [];
+    let cur = '';
+    for (const w of words) {
+      const t = cur ? cur + ' ' + w : w;
+      if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+    }
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  function layout() {
+    const items = [];
+    let y = 0;
+    for (const u of U.list) {
+      items.push({ type: 'head', u, y, h: 58 }); y += 58;
+      for (const b of (u.bullets || [])) {
+        const lines = wrap(b, 15, PANEL.w - 92);
+        items.push({ type: 'bullet', lines, y, h: lines.length * 21 + 8 }); y += lines.length * 21 + 8;
+      }
+      y += 18;
+    }
+    if (!U.list.length) { items.push({ type: 'empty', y: 20, h: 30 }); y = 60; }
+    U.max = Math.max(0, y - (VIEW.bottom - VIEW.top));
+    return items;
+  }
+  function drawButton() {
+    if (!menuVisible() || U.open) return;
+    ctx.save();
+    ctx.fillStyle = 'rgba(8,26,22,0.88)'; ctx.beginPath(); ctx.roundRect(BTN.x, BTN.y, BTN.w, BTN.h, 12); ctx.fill();
+    ctx.strokeStyle = '#c9a15a'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '16px ' + FONT; ctx.fillStyle = '#ffe08a';
+    ctx.fillText('UPDATES', BTN.x + BTN.w / 2, BTN.y + BTN.h / 2 + 1);
+    if (hasNew()) { ctx.fillStyle = '#ff4fd8'; ctx.beginPath(); ctx.arc(BTN.x + BTN.w - 6, BTN.y + 6, 7, 0, 6.2832); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); }
+    ctx.restore();
+  }
+  function drawPanel() {
+    if (!U.open) return;
+    const items = layout();
+    U.scroll = Math.max(0, Math.min(U.max, U.scroll));
+    ctx.save();
+    ctx.fillStyle = 'rgba(3,10,8,0.9)'; ctx.fillRect(0, 0, LW, LH);
+    kpWoodPanel(PANEL.x, PANEL.y, PANEL.w, PANEL.h, 20);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '38px ' + FONT; ctx.fillStyle = '#ffe08a';
+    ctx.fillText('UPDATES', LW / 2, PANEL.y + 42);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(PANEL.x + 8, VIEW.top, PANEL.w - 16, VIEW.bottom - VIEW.top); ctx.clip();
+    for (const it of items) {
+      const y = VIEW.top + it.y - U.scroll;
+      if (y + it.h < VIEW.top - 10 || y > VIEW.bottom + 10) continue;
+      if (it.type === 'head') {
+        ctx.fillStyle = 'rgba(185,242,106,0.10)'; ctx.fillRect(PANEL.x + 18, y, PANEL.w - 36, 50);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.font = '13px ' + FONT; ctx.fillStyle = '#b9f26a'; ctx.fillText(fmtDate(it.u.date), PANEL.x + 30, y + 15);
+        ctx.font = '19px ' + FONT; ctx.fillStyle = '#ffe08a';
+        fitFont(ctx, it.u.title, 19, PANEL.w - 60); ctx.fillText(it.u.title, PANEL.x + 30, y + 36);
+      } else if (it.type === 'bullet') {
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '15px ' + FONT;
+        ctx.fillStyle = '#b9f26a'; ctx.fillText('•', PANEL.x + 34, y + 11);
+        ctx.fillStyle = '#f3ecd6';
+        it.lines.forEach((ln, i) => ctx.fillText(ln, PANEL.x + 50, y + 11 + i * 21));
+      } else {
+        ctx.textAlign = 'center'; ctx.font = '16px ' + FONT; ctx.fillStyle = '#cfe3c0'; ctx.fillText('NO UPDATES LOADED', LW / 2, y + 15);
+      }
+    }
+    ctx.restore();
+    if (U.max > 0) {
+      const vh = VIEW.bottom - VIEW.top, th = Math.max(40, vh * vh / (vh + U.max));
+      const ty = VIEW.top + (vh - th) * (U.scroll / U.max);
+      ctx.fillStyle = 'rgba(255,224,138,0.55)'; ctx.fillRect(PANEL.x + PANEL.w - 12, ty, 4, th);
+    }
+    // close button
+    ctx.fillStyle = '#14382e'; ctx.beginPath(); ctx.roundRect(CLOSE.x, CLOSE.y, CLOSE.w, CLOSE.h, 14); ctx.fill();
+    ctx.strokeStyle = '#b9f26a'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '20px ' + FONT; ctx.fillStyle = '#ffe08a';
+    ctx.fillText('CLOSE', CLOSE.x + CLOSE.w / 2, CLOSE.y + CLOSE.h / 2 + 1);
+    ctx.restore();
+  }
+  function openPanel() {
+    U.open = true; U.scroll = 0;
+    if (U.list.length) { U.seen = U.list[0].id; try { localStorage.setItem(SEEN_KEY, U.seen); } catch (e) {} }
+    try { Audio.S.tick(); } catch (e) {}
+  }
+  function closePanel() { U.open = false; }
+
+  const prevRender = render;
+  render = function (dt) {
+    prevRender(dt);
+    if (U.open && U.drag == null && Math.abs(U.vel) > 0.2) { U.scroll += U.vel; U.vel *= 0.92; }
+    drawButton();
+    drawPanel();
+  };
+
+  function pt(e) { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / VS, (e.clientY - r.top) / VS]; }
+  function down(x, y) {
+    if (U.open) { U.drag = { y, scroll: U.scroll, moved: false }; U.vel = 0; return true; }
+    if (menuVisible() && inRect(BTN, x, y)) { openPanel(); return true; }
+    return false;
+  }
+  function move(x, y) {
+    if (!U.open || !U.drag) return false;
+    const dy = y - U.drag.y;
+    if (Math.abs(dy) > 4) U.drag.moved = true;
+    U.vel = (U.drag.scroll - dy) - U.scroll;
+    U.scroll = U.drag.scroll - dy;
+    return true;
+  }
+  function up(x, y) {
+    if (!U.open) return false;
+    const d = U.drag; U.drag = null;
+    if (d && !d.moved && inRect(CLOSE, x, y)) closePanel();
+    return true;
+  }
+  canvas.addEventListener('touchstart', e => { const t = e.changedTouches[0]; const [x, y] = toLogical(t); if (down(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); } }, { passive: false, capture: true });
+  canvas.addEventListener('touchmove', e => { const t = e.changedTouches[0]; const [x, y] = toLogical(t); if (move(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); } }, { passive: false, capture: true });
+  canvas.addEventListener('touchend', e => { const t = e.changedTouches[0]; const [x, y] = toLogical(t); if (up(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); } }, { passive: false, capture: true });
+  canvas.addEventListener('mousedown', e => { const [x, y] = pt(e); if (down(x, y)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  window.addEventListener('mousemove', e => { if (U.open && U.drag) { const [x, y] = pt(e); move(x, y); } }, true);
+  window.addEventListener('mouseup', e => { if (U.open) { const [x, y] = pt(e); up(x, y); e.stopImmediatePropagation(); } }, true);
+  canvas.addEventListener('wheel', e => { if (!U.open) return; U.scroll += e.deltaY * 0.6; e.preventDefault(); e.stopImmediatePropagation(); }, { passive: false, capture: true });
+  window.addEventListener('keydown', e => {
+    if (!U.open) return;
+    if (e.code === 'Escape' || e.code === 'Enter') closePanel();
+    else if (e.code === 'ArrowDown') U.scroll += 60;
+    else if (e.code === 'ArrowUp') U.scroll -= 60;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+
+  if (window.KP) window.KP.updates = U;
+  else setTimeout(() => { if (window.KP) window.KP.updates = U; }, 0);
+})();
+
 requestAnimationFrame(frame);
 })();
 
